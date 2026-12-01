@@ -111,10 +111,11 @@ def check_launch_gate_and_catch_up() -> None:
     require(reconcile, r"retire_targets_without_active_config\s*\(configs\)", "deleted-config retirement retry")
     require(reconcile, r"apply_launch_target_if_needed\s*\(target\)", "catch-up application gate")
     require(reconcile, r"intersectSet:liveInstances", "exited-instance retirement")
-    immediate_scan = require(schedule, r"reconcile_unreported_processes_sync\s*\(\)", "immediate coalescing catch-up")
-    trailing_scan = require(schedule, r"dispatch_after\s*\(.*?reconcile_unreported_processes_sync\s*\(\)", "trailing coalescing catch-up")
-    if immediate_scan > trailing_scan:
-        fail("coalescing catch-up waits for the trailing timer before its first scan")
+    # The reporting PID is handled by the fast path; exactly one trailing scan
+    # per burst covers overwritten state (no immediate duplicate full scan).
+    require(schedule, r"dispatch_after\s*\(.*?reconcile_unreported_processes_sync\s*\(\)", "trailing coalescing catch-up")
+    if len(re.findall(r"reconcile_unreported_processes_sync\s*\(\)", schedule)) != 1:
+        fail("launch catch-up must run exactly one (trailing) full scan per burst")
 
     require(retire, r"active_config_keys\s*\(configs\)", "config-derived retirement gate")
     require(retire, r"managed_process_targets\(\)\.allKeys", "previously managed target enumeration")

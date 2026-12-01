@@ -126,6 +126,9 @@ def reviewed_regions():
 
 def without_launch_symbols(path, source):
     """Inverse exact new hunks or pass exact known historical input onward."""
+    # The newer backup layer is subtracted first; it never touches other input.
+    from backup_delta import without_backup
+    source = without_backup(path, source)
     if path not in PATHS:
         return source
     assert isinstance(source, (bytes, str)), 'delta source must be bytes or str'

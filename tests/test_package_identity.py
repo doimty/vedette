@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Own distribution IDs without migrating or resetting legacy rule storage."""
+"""Own distribution IDs; legacy rule storage is migrated once, never reset."""
 from pathlib import Path
 import plistlib,subprocess,unittest
 from extension_projection import projected_bytes
 from formal_delta import FORMAL_VERSION
+from backup_delta import without_backup
 CANDIDATE_VERSION='1.1.14-9'
 assert FORMAL_VERSION=='1.1.14-4'
 ROOT=Path(__file__).resolve().parents[1]
@@ -37,7 +38,17 @@ class OwnIdentifiers(unittest.TestCase):
             with self.assertRaises((AssertionError,KeyError)):require_ids(broken,info)
     def test_legacy_configuration_channel_and_loader_paths_preserved(self):
         common=(ROOT/'Common.h').read_bytes()
-        self.assertEqual(common,subprocess.check_output(['git','show',BASE+':Common.h'],cwd=ROOT))
+        # Only the reviewed backup layer may change Common.h: rules now live in
+        # com.doimty.vedette.plist, copied once from the legacy file.
+        self.assertEqual(without_backup('Common.h',common),subprocess.check_output(['git','show',BASE+':Common.h'],cwd=ROOT))
+        text=common.decode()
+        self.assertIn('@"/var/mobile/Library/Preferences/com.doimty.vedette.plist"',text)
+        self.assertIn('@"/var/mobile/Library/Preferences/com.udevs.vedette.plist"',text)
+        self.assertIn('fileExistsAtPath:PREFS_PATH] ||',text)  # never overwrite new rules
+        for script in ('layout/DEBIAN/postinst','layout-rootless/DEBIAN/postinst'):
+            body=(ROOT/script).read_text()
+            self.assertIn('[ ! -e "$new" ]',body)
+            self.assertLess(body.index('migrate_prefs '),body.index('killall -9 runningboardd'))
         runtime=(ROOT/'Vedette.xm').read_text()
         self.assertIn('current_normalized_configs_sync()',runtime)
         self.assertIn('PREFS_CHANGED_NN',runtime)

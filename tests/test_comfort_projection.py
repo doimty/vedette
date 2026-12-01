@@ -4,6 +4,8 @@ import importlib.util
 from pathlib import Path
 import subprocess
 import unittest
+from backup_delta import without_backup
+from backup_delta import without_backup
 from unittest import mock
 
 import comfort_delta
@@ -161,7 +163,7 @@ class ComfortProjection(unittest.TestCase):
                         assert_release_freeze(path, actual + b'\nunknown-frozen-core-change\n')
         # Mutations in old formal regions still fail AFTER exact comfort removal.
         for path, hunks in formal_regions().items():
-            source = (ROOT / path).read_bytes()
+            source = without_backup(path, (ROOT / path).read_bytes())
             if path in COMFORT_PATHS:
                 source = without_comfort_rules(path, source)
             previous, current = hunks[0]

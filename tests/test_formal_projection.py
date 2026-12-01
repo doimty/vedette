@@ -3,6 +3,7 @@
 import shutil
 import subprocess
 import unittest
+from backup_delta import without_backup
 from formal_delta import (ROOT, FORMAL_BASE, FORMAL_VERSION, FORMAL_PATHS,
                           formal_baseline, formal_regions, without_formal_rules)
 from comfort_delta import COMFORT_PATHS, without_comfort_rules
@@ -38,7 +39,7 @@ class FormalProjection(unittest.TestCase):
 
     def test_changed_reviewed_regions_rejected(self):
         for path, hunks in formal_regions().items():
-            actual = (ROOT / path).read_text()
+            actual = without_backup(path, (ROOT / path).read_text())
             # Comfort is a reviewed, exact inverse layer; apply it first so the
             # ORIGINAL formal region assertions still see the fixed 2a3108c text.
             if path in COMFORT_PATHS:
