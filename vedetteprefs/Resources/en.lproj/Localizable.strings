@@ -318,3 +318,14 @@
 "The recorded readback confirmed restoration for this instance; it is not a live value." = "The recorded readback confirmed restoration for this instance; it is not a live value.";
 "There was no recorded Vedette memory override to restore for these identified instances. No write was needed." = "There was no recorded Vedette memory override to restore for these identified instances. No write was needed.";
 "No write was requested for these identified instances. That is not a write failure." = "No write was requested for these identified instances. That is not a write failure.";
+"Backup" = "Backup";
+"Export saves every rule to a file you can keep in Files or share. Importing replaces the current rules; the previous rules are kept as a backup." = "Export saves every rule to a file you can keep in Files or share. Importing replaces the current rules; the previous rules are kept as a backup.";
+"Export rules" = "Export rules";
+"Import rules" = "Import rules";
+"There are no saved rules to export yet." = "There are no saved rules to export yet.";
+"Export failed. %@" = "Export failed. %@";
+"This file is not a Vedette rules backup." = "This file is not a Vedette rules backup.";
+"Replace all current rules with the imported file? Your current rules are kept as a backup." = "Replace all current rules with the imported file? Your current rules are kept as a backup.";
+"Import" = "Import";
+"Import failed. The current rules were not changed." = "Import failed. The current rules were not changed.";
+"Rules imported." = "Rules imported.";

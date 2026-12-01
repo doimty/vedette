@@ -905,18 +905,21 @@ NSArray<NSDictionary *> *vdt_nice_targets_for_pid_from_rules(pid_t pid, NSDictio
 }
 NSArray<NSDictionary *> *vdt_nice_resolve_targets_from_rules(NSDictionary *rules){
     if (!rules.count) return @[];
-    int bytes = proc_listpids(PROC_ALL_PIDS, 0, NULL, 0);
-    if (bytes <= 0) return @[];
-    pid_t *pids = (pid_t *)malloc((size_t)bytes);
-    if (!pids) return @[];
-    int written = proc_listpids(PROC_ALL_PIDS, 0, pids, bytes);
+    // Same bounded, truncation-checked enumeration as the CPU/resource scan.
+    VDTPIDSnapshotOperations operations = {
+        .listPIDs = pid_snapshot_list,
+        .allocate = pid_snapshot_allocate,
+        .deallocate = pid_snapshot_deallocate,
+        .context = NULL
+    };
+    VDTPIDSnapshot snapshot = VDTCopyPIDSnapshot(&operations);
+    if (!snapshot.complete) return @[];
     NSMutableArray *targets = [NSMutableArray array];
-    if (written > bytes) written = bytes;
-    for (int i = 0; i < written / (int)sizeof(pid_t); ++i) {
-        NSDictionary *target = nice_target_for_pid(pids[i], rules);
+    for (size_t i = 0; i < snapshot.count; ++i) {
+        NSDictionary *target = nice_target_for_pid((pid_t)snapshot.pids[i], rules);
         if (target) [targets addObject:target];
     }
-    free(pids);
+    if (snapshot.pids) operations.deallocate(snapshot.pids, operations.context);
     return targets;
 }
 

@@ -10,8 +10,44 @@
 #import "VDTHeaderCell.h"
 #import "VDTAboutListController.h"
 #import "VDTExtensionListController.h"
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+
+// Exported backups larger than this are rejected rather than parsed.
+#define VDT_RULES_IMPORT_LIMIT (4 * 1024 * 1024)
+
+@interface VDTRootListController () <UIDocumentPickerDelegate>
+- (NSIndexPath *)indexPathForSpecifier:(PSSpecifier *)specifier;
+@end
+
+static void VDTPostPrefsChanged(void) {
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), (CFStringRef)PREFS_CHANGED_NN, NULL, NULL, YES);
+}
+
+// A backup must be a dictionary keyed by strings, carry at least one section
+// Vedette writes, and keep every rule section an array.
+static BOOL VDTLooksLikeVedetteRules(id rules) {
+    if (![rules isKindOfClass:[NSDictionary class]] || [rules count] == 0) return NO;
+    NSSet *known = [NSSet setWithArray:@[@"enabled", @"appConfigs", @"daemonConfigs", @"extensionConfigs", @"memoryRules", @"jetsamRules"]];
+    BOOL recognized = NO;
+    for (id key in (NSDictionary *)rules) {
+        if (![key isKindOfClass:[NSString class]]) return NO;
+        if ([known containsObject:key]) recognized = YES;
+    }
+    for (NSString *section in @[@"appConfigs", @"daemonConfigs", @"extensionConfigs", @"memoryRules", @"jetsamRules"]) {
+        id value = ((NSDictionary *)rules)[section];
+        if (value && ![value isKindOfClass:[NSArray class]]) return NO;
+    }
+    return recognized;
+}
 
 @implementation VDTRootListController
+
++ (void)initialize {
+    if (self != [VDTRootListController class]) return;
+    // Settings runs as mobile and owns the Preferences directory, so it can
+    // finish the com.udevs -> com.doimty rename if postinst could not.
+    if (VDTMigrateLegacyPrefsIfNeeded()) VDTPostPrefsChanged();
+}
 
 - (NSArray *)specifiers {
     if (!_specifiers) {
@@ -67,6 +103,21 @@
         [daemonListSpec setProperty:VDTSettingsSymbol(@"gearshape.2") forKey:@"iconImage"];
         [rootSpecifiers addObject:daemonListSpec];
         
+        //Backup
+        PSSpecifier *backupGroupSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Backup") target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
+        [backupGroupSpec setProperty:VDTLoc(self.class, @"Export saves every rule to a file you can keep in Files or share. Importing replaces the current rules; the previous rules are kept as a backup.") forKey:@"footerText"];
+        [rootSpecifiers addObject:backupGroupSpec];
+
+        PSSpecifier *exportSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Export rules") target:self set:nil get:nil detail:nil cell:PSButtonCell edit:nil];
+        [exportSpec setButtonAction:@selector(exportRules:)];
+        [exportSpec setProperty:VDTSettingsSymbol(@"square.and.arrow.up") forKey:@"iconImage"];
+        [rootSpecifiers addObject:exportSpec];
+
+        PSSpecifier *importSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Import rules") target:self set:nil get:nil detail:nil cell:PSButtonCell edit:nil];
+        [importSpec setButtonAction:@selector(importRules:)];
+        [importSpec setProperty:VDTSettingsSymbol(@"square.and.arrow.down") forKey:@"iconImage"];
+        [rootSpecifiers addObject:importSpec];
+
         //reset
         PSSpecifier *resetGroupSpec = [PSSpecifier preferenceSpecifierNamed:@"" target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
         [resetGroupSpec setProperty:VDTLoc(self.class, @"Remove saved rules and request restoration of system CPU limits.") forKey:@"footerText"];
@@ -77,6 +128,13 @@
         [resetSpec setButtonAction:@selector(reset)];
         [resetSpec setProperty:VDTSettingsSymbol(@"arrow.counterclockwise") forKey:@"iconImage"];
         [rootSpecifiers addObject:resetSpec];
+
+        // Respring lives here instead of the navigation bar: rule changes never
+        // need it, so it should not be one accidental tap away on every visit.
+        PSSpecifier *respringSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Respring") target:self set:nil get:nil detail:nil cell:PSButtonCell edit:nil];
+        [respringSpec setButtonAction:@selector(confirmRespring)];
+        [respringSpec setProperty:VDTSettingsSymbol(@"arrow.clockwise.circle") forKey:@"iconImage"];
+        [rootSpecifiers addObject:respringSpec];
         
         PSSpecifier *aboutGroup = [PSSpecifier emptyGroupSpecifier];
         [aboutGroup setProperty:VDTLoc(self.class, @"Built on Vedette by udevs. Interface by doimty.") forKey:@"footerText"];
@@ -98,9 +156,6 @@
     self.view.tintColor = VDTAccentColor();
     self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
     VDTStyleTable(self.table);
-    self.respringBtn = [[UIBarButtonItem alloc] initWithTitle:VDTLoc(self.class, @"Respring")
-        style:UIBarButtonItemStylePlain target:self action:@selector(confirmRespring)];
-    self.navigationItem.rightBarButtonItem = self.respringBtn;
 }
 
 - (UITableViewStyle)tableViewStyle { return UITableViewStyleInsetGrouped; }
@@ -155,10 +210,17 @@
     
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Vedette" message:VDTLoc(self.class, @"Remove all saved rules and request restoration of system defaults?") preferredStyle:UIAlertControllerStyleAlert];
     
-    UIAlertAction *yesAction = [UIAlertAction actionWithTitle:VDTLoc(self.class, @"Reset settings") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
+    UIAlertAction *yesAction = [UIAlertAction actionWithTitle:VDTLoc(self.class, @"Reset settings") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action){
         
         NSError *error = nil;
         [[NSFileManager defaultManager] removeItemAtPath:PREFS_PATH_TMP error:nil];
+
+        // Nothing saved yet is already the default state, not a failure.
+        if (![[NSFileManager defaultManager] fileExistsAtPath:PREFS_PATH]) {
+            VDTPostPrefsChanged();
+            [self reloadSpecifiers];
+            return;
+        }
 
         [[NSFileManager defaultManager] copyItemAtPath:PREFS_PATH toPath:PREFS_PATH_TMP error:&error];
         
@@ -198,5 +260,96 @@
     
     
     
+}
+
+#pragma mark - Backup
+
+- (void)presentNotice:(NSString *)message {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Vedette" message:message preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:VDTLoc(self.class, @"OK") style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)anchorPopover:(UIViewController *)controller toSpecifier:(PSSpecifier *)specifier {
+    UIPopoverPresentationController *popover = controller.popoverPresentationController;
+    if (!popover) return;
+    NSIndexPath *indexPath = specifier ? [self indexPathForSpecifier:specifier] : nil;
+    UITableViewCell *cell = indexPath ? [self.table cellForRowAtIndexPath:indexPath] : nil;
+    popover.sourceView = cell ?: self.view;
+    popover.sourceRect = cell ? cell.bounds : CGRectMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds), 1, 1);
+}
+
+- (void)exportRules:(PSSpecifier *)specifier {
+    id rules = [NSDictionary dictionaryWithContentsOfFile:PREFS_PATH];
+    if (![rules isKindOfClass:[NSDictionary class]] || [rules count] == 0) {
+        [self presentNotice:VDTLoc(self.class, @"There are no saved rules to export yet.")];
+        return;
+    }
+    NSDateFormatter *formatter = [NSDateFormatter new];
+    formatter.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    formatter.dateFormat = @"yyyyMMdd-HHmm";
+    NSString *name = [NSString stringWithFormat:@"Vedette-rules-%@.plist", [formatter stringFromDate:[NSDate date]]];
+    NSURL *url = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:name]];
+    NSError *error = nil;
+    NSData *data = [NSPropertyListSerialization dataWithPropertyList:rules format:NSPropertyListXMLFormat_v1_0 options:0 error:&error];
+    if (!data || ![data writeToURL:url options:NSDataWritingAtomic error:&error]) {
+        [self presentNotice:[NSString stringWithFormat:VDTLoc(self.class, @"Export failed. %@"), error.localizedDescription ?: @""]];
+        return;
+    }
+    UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
+    share.completionWithItemsHandler = ^(UIActivityType type, BOOL completed, NSArray *items, NSError *shareError) {
+        [[NSFileManager defaultManager] removeItemAtURL:url error:nil];
+    };
+    [self anchorPopover:share toSpecifier:specifier];
+    [self presentViewController:share animated:YES completion:nil];
+}
+
+- (void)importRules:(PSSpecifier *)specifier {
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypePropertyList] asCopy:YES];
+    picker.delegate = self;
+    picker.allowsMultipleSelection = NO;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSURL *url = urls.firstObject;
+    if (!url) return;
+    BOOL scoped = [url startAccessingSecurityScopedResource];
+    NSNumber *size = nil;
+    [url getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
+    NSData *data = (size && size.unsignedLongLongValue <= VDT_RULES_IMPORT_LIMIT) ?
+        [NSData dataWithContentsOfURL:url options:0 error:nil] : nil;
+    if (scoped) [url stopAccessingSecurityScopedResource];
+    id rules = (data.length > 0 && data.length <= VDT_RULES_IMPORT_LIMIT) ?
+        [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:NULL error:nil] : nil;
+    if (!VDTLooksLikeVedetteRules(rules)) {
+        [self presentNotice:VDTLoc(self.class, @"This file is not a Vedette rules backup.")];
+        return;
+    }
+    UIAlertController *confirm = [UIAlertController alertControllerWithTitle:VDTLoc(self.class, @"Import rules")
+        message:VDTLoc(self.class, @"Replace all current rules with the imported file? Your current rules are kept as a backup.")
+        preferredStyle:UIAlertControllerStyleAlert];
+    [confirm addAction:[UIAlertAction actionWithTitle:VDTLoc(self.class, @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
+    [confirm addAction:[UIAlertAction actionWithTitle:VDTLoc(self.class, @"Import") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        [self applyImportedRules:rules];
+    }]];
+    [self presentViewController:confirm animated:YES completion:nil];
+}
+
+- (void)applyImportedRules:(NSDictionary *)rules {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if ([fm fileExistsAtPath:PREFS_PATH]) {
+        NSString *previous = [PREFS_PATH.stringByDeletingPathExtension stringByAppendingString:@".before-import.plist"];
+        [fm removeItemAtPath:previous error:nil];
+        [fm copyItemAtPath:PREFS_PATH toPath:previous error:nil];
+    }
+    if (![rules writeToFile:PREFS_PATH atomically:YES]) {
+        [self presentNotice:VDTLoc(self.class, @"Import failed. The current rules were not changed.")];
+        return;
+    }
+    // runningboardd reloads and retires targets whose rules disappeared.
+    VDTPostPrefsChanged();
+    [self reloadSpecifiers];
+    [self presentNotice:VDTLoc(self.class, @"Rules imported.")];
 }
 @end

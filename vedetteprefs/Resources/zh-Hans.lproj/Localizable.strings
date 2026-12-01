@@ -318,3 +318,14 @@
 "The recorded readback confirmed restoration for this instance; it is not a live value." = "记录的读回值确认了此实例当时已恢复，并非当前实时值。";
 "There was no recorded Vedette memory override to restore for these identified instances. No write was needed." = "这些已识别的实例没有需要恢复的 Vedette 内存覆盖记录，因此无需写入。";
 "No write was requested for these identified instances. That is not a write failure." = "没有为这些已识别的实例请求写入，这不代表写入失败。";
+"Backup" = "备份";
+"Export saves every rule to a file you can keep in Files or share. Importing replaces the current rules; the previous rules are kept as a backup." = "导出会把全部规则存成一个文件，可保存到“文件”或分享。导入会替换当前规则，原规则会另存一份备份。";
+"Export rules" = "导出规则";
+"Import rules" = "导入规则";
+"There are no saved rules to export yet." = "还没有可导出的规则。";
+"Export failed. %@" = "导出失败：%@";
+"This file is not a Vedette rules backup." = "这个文件不是 Vedette 规则备份。";
+"Replace all current rules with the imported file? Your current rules are kept as a backup." = "用导入的文件替换当前全部规则？当前规则会另存一份备份。";
+"Import" = "导入";
+"Import failed. The current rules were not changed." = "导入失败，当前规则未改动。";
+"Rules imported." = "规则已导入。";

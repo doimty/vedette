@@ -1,5 +1,24 @@
 #!/bin/bash
 set -u
+# One-time rule migration: com.udevs.vedette.plist -> com.doimty.vedette.plist.
+# The legacy file is kept as *.migrated; an existing new file is never overwritten.
+migrate_prefs() {
+    dir="$1"
+    old="$dir/com.udevs.vedette.plist"
+    new="$dir/com.doimty.vedette.plist"
+    if [ -f "$old" ] && [ ! -e "$new" ]; then
+        if cp -p "$old" "$new"; then
+            mv -f "$old" "$old.migrated" || true
+            echo "Vedette: migrated rules to $new"
+        else
+            echo "Vedette: rule migration failed; legacy file kept." >&2
+        fi
+    fi
+}
+if command -v jbroot >/dev/null 2>&1; then
+    migrate_prefs "$(jbroot)/var/mobile/Library/Preferences"
+fi
+migrate_prefs /var/mobile/Library/Preferences
 # Resume is advisory. A control failure must never leave dpkg half-configured;
 # the journal stays on disk and the runtime reloads it on the next launch.
 if command -v jbroot >/dev/null 2>&1; then
