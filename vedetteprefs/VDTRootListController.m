@@ -15,8 +15,13 @@
 // Exported backups larger than this are rejected rather than parsed.
 #define VDT_RULES_IMPORT_LIMIT (4 * 1024 * 1024)
 
-@interface VDTRootListController () <UIDocumentPickerDelegate>
+// Implemented privately by PSListController; declared in a category so the
+// compiler does not expect this class to define it.
+@interface PSListController (VDTPrivateIndexPath)
 - (NSIndexPath *)indexPathForSpecifier:(PSSpecifier *)specifier;
+@end
+
+@interface VDTRootListController () <UIDocumentPickerDelegate>
 @end
 
 static void VDTPostPrefsChanged(void) {

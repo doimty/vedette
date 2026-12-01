@@ -230,10 +230,10 @@ index d93d231..a79aedb 100644
 -@property(nonatomic, retain) UIBarButtonItem *respringBtn;
  @end
 diff --git a/vedetteprefs/VDTRootListController.m b/vedetteprefs/VDTRootListController.m
-index 54ffd91..78a1f14 100644
+index 54ffd91..bd51c72 100644
 --- a/vedetteprefs/VDTRootListController.m
 +++ b/vedetteprefs/VDTRootListController.m
-@@ -10,9 +10,45 @@
+@@ -10,9 +10,50 @@
  #import "VDTHeaderCell.h"
  #import "VDTAboutListController.h"
  #import "VDTExtensionListController.h"
@@ -242,8 +242,13 @@ index 54ffd91..78a1f14 100644
 +// Exported backups larger than this are rejected rather than parsed.
 +#define VDT_RULES_IMPORT_LIMIT (4 * 1024 * 1024)
 +
-+@interface VDTRootListController () <UIDocumentPickerDelegate>
++// Implemented privately by PSListController; declared in a category so the
++// compiler does not expect this class to define it.
++@interface PSListController (VDTPrivateIndexPath)
 +- (NSIndexPath *)indexPathForSpecifier:(PSSpecifier *)specifier;
++@end
++
++@interface VDTRootListController () <UIDocumentPickerDelegate>
 +@end
 +
 +static void VDTPostPrefsChanged(void) {
@@ -279,7 +284,7 @@ index 54ffd91..78a1f14 100644
  - (NSArray *)specifiers {
      if (!_specifiers) {
          NSMutableArray *rootSpecifiers = [[NSMutableArray alloc] init];
-@@ -67,6 +103,21 @@
+@@ -67,6 +108,21 @@
          [daemonListSpec setProperty:VDTSettingsSymbol(@"gearshape.2") forKey:@"iconImage"];
          [rootSpecifiers addObject:daemonListSpec];
          
@@ -301,7 +306,7 @@ index 54ffd91..78a1f14 100644
          //reset
          PSSpecifier *resetGroupSpec = [PSSpecifier preferenceSpecifierNamed:@"" target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
          [resetGroupSpec setProperty:VDTLoc(self.class, @"Remove saved rules and request restoration of system CPU limits.") forKey:@"footerText"];
-@@ -77,6 +128,13 @@
+@@ -77,6 +133,13 @@
          [resetSpec setButtonAction:@selector(reset)];
          [resetSpec setProperty:VDTSettingsSymbol(@"arrow.counterclockwise") forKey:@"iconImage"];
          [rootSpecifiers addObject:resetSpec];
@@ -315,7 +320,7 @@ index 54ffd91..78a1f14 100644
          
          PSSpecifier *aboutGroup = [PSSpecifier emptyGroupSpecifier];
          [aboutGroup setProperty:VDTLoc(self.class, @"Built on Vedette by udevs. Interface by doimty.") forKey:@"footerText"];
-@@ -98,9 +156,6 @@
+@@ -98,9 +161,6 @@
      self.view.tintColor = VDTAccentColor();
      self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
      VDTStyleTable(self.table);
@@ -325,7 +330,7 @@ index 54ffd91..78a1f14 100644
  }
  
  - (UITableViewStyle)tableViewStyle { return UITableViewStyleInsetGrouped; }
-@@ -155,11 +210,18 @@
+@@ -155,11 +215,18 @@
      
      UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Vedette" message:VDTLoc(self.class, @"Remove all saved rules and request restoration of system defaults?") preferredStyle:UIAlertControllerStyleAlert];
      
@@ -345,7 +350,7 @@ index 54ffd91..78a1f14 100644
          [[NSFileManager defaultManager] copyItemAtPath:PREFS_PATH toPath:PREFS_PATH_TMP error:&error];
          
          void (^errorAlert)(NSError *) = ^(NSError *err){
-@@ -198,5 +260,96 @@
+@@ -198,5 +265,96 @@
      
      
      
