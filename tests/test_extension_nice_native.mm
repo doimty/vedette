@@ -318,15 +318,16 @@ int main(void) {
     int published=posts, resourcePublished=resourcePosts;
     reconcile_unreported_processes_sync();
     REQUIRE(resourcePosts==resourcePublished+1);
-    // A reported PID also schedules immediate and trailing catch-up scans.
-    // Hold the trailing block so all four publications have explicit causes.
+    // A reported PID is handled by the fast path and schedules exactly one
+    // trailing catch-up scan (no immediate duplicate full scan). Hold the
+    // trailing block so all three publications have explicit causes.
     deferAfter=YES; handle_reported_pid_sync(424242);
-    REQUIRE(resourcePosts==resourcePublished+3 && deferredTasks.count==1);
+    REQUIRE(resourcePosts==resourcePublished+2 && deferredTasks.count==1);
     dispatch_block_t resourceTail=[deferredTasks[0] copy]; [deferredTasks removeObjectAtIndex:0]; resourceTail();
-    REQUIRE(resourcePosts==resourcePublished+4 && deferredTasks.count==0);
+    REQUIRE(resourcePosts==resourcePublished+3 && deferredTasks.count==0);
     REQUIRE(writes==1 && cpuCalls==0 && posts==published);
     niceRefreshCallback(NULL,NULL,NULL,NULL,NULL); REQUIRE(writes==1 && cpuCalls==0);
-    REQUIRE(resourcePosts==resourcePublished+4); // nice retry cannot republish resources
+    REQUIRE(resourcePosts==resourcePublished+3); // nice retry cannot republish resources
     deferAfter=NO;
     REQUIRE(VDTNiceRemoveIndependentRule(extID,VDTConfigTypeExtension,&error)); reloadPrefsSync();
     REQUIRE(extensionNice()==-1 && cpuCalls==0);
