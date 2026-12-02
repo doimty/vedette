@@ -12,7 +12,7 @@ from test_resource_preferences_native import function_source
 
 ROOT = Path(__file__).resolve().parents[1]
 PREFS = ROOT / 'vedetteprefs'
-FOOTER = 'Tap a result for details. These are the latest recorded checks, not live monitoring.'
+FOOTER = 'Tap a result for details.'
 
 
 def adapter_contracts(source):

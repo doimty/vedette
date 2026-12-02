@@ -12,7 +12,7 @@ BASE='cd0b34807c031d2e179f1ae397ea8c6847be35e3'
 def inspect_selector(source):
     assert 'cell:PSSegmentCell' not in source
     assert 'detail:[VDTActionListController class] cell:PSLinkListCell' in source
-    assert '[violationPolicyGroupSpec setProperty:VDTLoc(self.class, @"Terminate ends the process when its CPU limit is exceeded. Throttle limits CPU time; setting it too low can cause timeouts.") forKey:@"footerText"]' in source
+    assert '[violationPolicyGroupSpec setProperty:VDTLoc(self.class, @"Terminate ends the process; Throttle limits its CPU time.") forKey:@"footerText"]' in source
     line=next(x for x in source.splitlines() if 'PSSpecifier *violationPolicySelectionSpec =' in x)
     assert 'set:@selector(setProcessConfigValue:specifier:)' in line
     assert 'get:@selector(readProcessConfigValue:)' in line

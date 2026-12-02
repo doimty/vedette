@@ -13,7 +13,10 @@ from extension_projection import projected_bytes, baseline_bytes, APPEX_BASE
 ROOT = Path(__file__).resolve().parents[1]
 PREFS = ROOT / 'vedetteprefs'
 BASELINE = 'd54fc36cb03e75fbe8699099abc747199ae570b6'
-DYNAMIC_KEYS = {'Project source', 'Support original developer', 'Twitter', 'Reddit',
+# About now lists only the project's own link; the original author's
+# PayPal/Twitter/Reddit rows were removed in the UI polish.
+DYNAMIC_KEYS = {'Project source', 'Search', 'Follow containing app memory',
+                'Follow containing app reclaim priority',
                 'Enabled Configurations', 'Other', 'No Results', 'No Applications', 'No Daemons',
                 'Unable to load App extensions.', 'Unable to load Daemons.',
                 'Refresh failed. Showing the previous list.'}
@@ -54,6 +57,17 @@ class PreferencesUIContracts(unittest.TestCase):
 
     def test_localization_keys_and_placeholders(self):
         validate_keys(self.required, self.en, self.zh)
+
+    def test_ui_polish_chinese_copy(self):
+        self.assertEqual(self.zh['Search'], '搜索')
+        self.assertEqual(self.zh['Per-process CPU, priority and memory control.'], '按进程管理 CPU、优先级与内存')
+        self.assertEqual(self.zh['Independent · On'], '独立 · 开启')
+        self.assertEqual(self.zh['Follows app · On'], '跟随 App · 开启')
+        self.assertEqual(self.zh['Active limit (MiB)'], '活跃上限（MiB）')
+        for key, value in self.zh.items():
+            with self.subTest(key=key):
+                self.assertNotIn('Jetsam', value)  # 回收优先级 in user-visible Chinese
+                self.assertNotRegex(value, r'[()]')  # full-width parentheses only
 
     def test_missing_translation_is_rejected(self):
         broken = dict(self.zh)
@@ -132,9 +146,10 @@ class PreferencesUIContracts(unittest.TestCase):
                      'VDTApplicationListSubcontrollerController.m', 'ChoicyPreferences/CHPListController.m']:
             self.assertIn('tableViewStyle { return UITableViewStyleInsetGrouped; }', (PREFS / path).read_text())
         self.assertNotIn(' appearance]', self.sources)
-        for name in ['VDTRootListController.m', 'VDTProcessConfiguration.m']:
+        for name, factory in (('VDTRootListController.m', 'VDTStandaloneHeaderSpecifier('),
+                              ('VDTProcessConfiguration.m', 'VDTHeaderSpecifier(')):
             source = (PREFS / name).read_text()
-            self.assertIn('VDTHeaderSpecifier(', source)
+            self.assertIn(factory, source)
             self.assertIn('return UITableViewAutomaticDimension;', source)
             self.assertNotIn('tableHeaderView', source)
         header = (PREFS / 'VDTHeaderCell.m').read_text()

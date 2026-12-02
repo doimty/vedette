@@ -100,7 +100,8 @@ static NSNumber *VDTResourceRuleInput(id value, id key, id section) {
 @implementation VDTRuleHelpController
 - (UITableViewStyle)tableViewStyle { return UITableViewStyleInsetGrouped; }
 
-- (NSArray *)specifiers {
+// Mutable return type: keeps the owner page's specifiers method the only NSArray one here.
+- (NSMutableArray *)specifiers {
     if (!_specifiers) {
         NSMutableArray *items = [NSMutableArray array];
         NSMutableArray *topics = [NSMutableArray arrayWithArray:@[

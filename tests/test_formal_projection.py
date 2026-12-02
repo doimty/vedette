@@ -3,7 +3,7 @@
 import shutil
 import subprocess
 import unittest
-from backup_delta import without_backup
+from ui_polish_delta import without_newer_layers as without_backup  # UI polish, then backup
 from formal_delta import (ROOT, FORMAL_BASE, FORMAL_VERSION, FORMAL_PATHS,
                           formal_baseline, formal_regions, without_formal_rules)
 from comfort_delta import COMFORT_PATHS, without_comfort_rules

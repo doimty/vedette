@@ -73,8 +73,14 @@
 - (void)viewWillDisappear:(BOOL)animated
 {
 	_vdtVisible = NO;
-	[self.table.refreshControl endRefreshing];
 	[super viewWillDisappear:animated];
+}
+
+- (void)viewDidDisappear:(BOOL)animated
+{
+	[super viewDidDisappear:animated];
+	// Leaving mid-scan must not leave the spinner running on return.
+	[self.table.refreshControl endRefreshing];
 }
 
 - (void)reloadSpecifiers

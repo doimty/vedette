@@ -330,7 +330,6 @@
 "Import failed. The current rules were not changed." = "Import failed. The current rules were not changed.";
 "Rules imported." = "Rules imported.";
 
-/* UI polish */
 "About these settings" = "About these settings";
 "Active limit" = "Active limit";
 "Inactive limit" = "Inactive limit";

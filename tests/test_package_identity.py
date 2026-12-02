@@ -4,7 +4,7 @@ from pathlib import Path
 import plistlib,subprocess,unittest
 from extension_projection import projected_bytes
 from formal_delta import FORMAL_VERSION
-from backup_delta import without_backup
+from ui_polish_delta import without_newer_layers as without_backup  # UI polish, then backup
 CANDIDATE_VERSION='1.1.14-9'
 assert FORMAL_VERSION=='1.1.14-4'
 ROOT=Path(__file__).resolve().parents[1]

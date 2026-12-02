@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 import unittest
 from extension_projection import projected_bytes
-from backup_delta import without_backup
+from ui_polish_delta import without_newer_layers as without_backup  # UI polish, then backup
 
 ROOT=Path(__file__).resolve().parents[1]
 UI2='cd0b34807c031d2e179f1ae397ea8c6847be35e3'

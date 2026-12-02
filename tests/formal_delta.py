@@ -90,7 +90,7 @@ def formal_regions():
 
 
 def without_formal_rules(path, source):
-    from backup_delta import without_backup
+    from ui_polish_delta import without_newer_layers as without_backup  # UI polish, then backup
     source = without_backup(path, source)
     from comfort_delta import COMFORT_PATHS, without_comfort_rules
     if path in COMFORT_PATHS:

@@ -330,7 +330,6 @@
 "Import failed. The current rules were not changed." = "导入失败，当前规则未改动。";
 "Rules imported." = "规则已导入。";
 
-/* UI polish */
 "About these settings" = "关于这些设置";
 "Active limit" = "活跃上限";
 "Inactive limit" = "非活跃上限";
