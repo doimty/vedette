@@ -85,7 +85,7 @@
         PSSpecifier *group = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Recent check results")
             target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
         [group setProperty:VDTLoc(self.class,
-            @"Tap a result for details. These are the latest recorded checks, not live monitoring.") forKey:@"footerText"];
+            @"Tap a result for details.") forKey:@"footerText"];
         [rows addObject:group];
         NSMutableArray *results = [NSMutableArray array];
         for (NSUInteger index = 0; index < 3; index++) {

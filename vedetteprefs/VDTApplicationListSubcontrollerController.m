@@ -86,6 +86,6 @@ static NSString *VDTApplicationListPrefsToken(void) {
 
 - (NSString *)previewStringForApplicationWithIdentifier:(NSString *)applicationID {
     return VDTListConfigurationEnabled(applicationID, VDTConfigTypeApp, nil)
-        ? VDTLoc(self.class, @"Configuration enabled") : @"";
+        ? VDTLoc(self.class, @"On") : @"";
 }
 @end

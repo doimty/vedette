@@ -37,9 +37,16 @@
 	[super viewDidLoad];
 	[self applySearchControllerHideWhileScrolling:NO];
 	[[VDTDaemonList sharedInstance] addObserver:self];
-	self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
-		initWithTitle:VDTLoc(self.class, @"Refresh") style:UIBarButtonItemStylePlain
-		target:self action:@selector(refreshDaemonRecords)];
+	// Pull to refresh forces a full rescan; opening uses the cached list.
+	UIRefreshControl *refresh = [UIRefreshControl new];
+	[refresh addTarget:self action:@selector(pullToRefresh:) forControlEvents:UIControlEventValueChanged];
+	self.table.refreshControl = refresh;
+}
+
+- (void)pullToRefresh:(UIRefreshControl *)control
+{
+	[self refreshDaemonRecords];
+	if (![VDTDaemonList sharedInstance].loading) [control endRefreshing];
 }
 
 - (void)dealloc
@@ -66,6 +73,7 @@
 - (void)viewWillDisappear:(BOOL)animated
 {
 	_vdtVisible = NO;
+	[self.table.refreshControl endRefreshing];
 	[super viewWillDisappear:animated];
 }
 
@@ -98,7 +106,9 @@
 	{
 		NSMutableArray *rows = [NSMutableArray new];
 		VDTDaemonList *catalog = [VDTDaemonList sharedInstance];
-		if (!catalog.loaded)
+		// A cached list counts as loaded for display while it is revalidated.
+		NSArray<VDTDaemonInfo *> *daemonList = catalog.daemonList;
+		if (!daemonList)
 		{
 			if (catalog.failed) {
 				PSSpecifier *status = [PSSpecifier emptyGroupSpecifier];
@@ -116,7 +126,6 @@
 		else
 		{
 			_showsAllDaemons = YES;
-			NSArray<VDTDaemonInfo *> *daemonList = [VDTDaemonList sharedInstance].daemonList;
 			for (VDTDaemonInfo *info in daemonList)
 			{
 				NSString *name = [info displayName];
@@ -160,7 +169,7 @@
 - (id)previewStringForSpecifier:(PSSpecifier*)specifier
 {
 	return VDTListConfigurationEnabled([specifier propertyForKey:@"daemonName"], VDTConfigTypeDaemon, nil)
-		? VDTLoc(self.class, @"Configuration enabled") : @"";
+		? VDTLoc(self.class, @"On") : @"";
 }
 
 - (void)reloadValueOfSelectedSpecifier
@@ -177,6 +186,7 @@
 		dispatch_async(dispatch_get_main_queue(), ^{ [self daemonListDidUpdate:list]; });
 		return;
 	}
+	if (!list.loading) [self.table.refreshControl endRefreshing];
 	[self reloadSpecifiers];
 }
 

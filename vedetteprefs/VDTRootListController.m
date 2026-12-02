@@ -21,7 +21,10 @@
 - (NSIndexPath *)indexPathForSpecifier:(PSSpecifier *)specifier;
 @end
 
-@interface VDTRootListController () <UIDocumentPickerDelegate>
+@interface VDTRootListController () <UIDocumentPickerDelegate> {
+    PSSpecifier *_headerSpecifier;
+    PSSpecifier *_exportSpecifier;
+}
 @end
 
 static void VDTPostPrefsChanged(void) {
@@ -45,6 +48,12 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
     return recognized;
 }
 
+// Same predicate the export action uses: an empty or missing file has nothing to export.
+static BOOL VDTHasSavedRules(void) {
+    id rules = [NSDictionary dictionaryWithContentsOfFile:PREFS_PATH];
+    return [rules isKindOfClass:[NSDictionary class]] && [rules count] > 0;
+}
+
 @implementation VDTRootListController
 
 + (void)initialize {
@@ -57,31 +66,33 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
 - (NSArray *)specifiers {
     if (!_specifiers) {
         NSMutableArray *rootSpecifiers = [[NSMutableArray alloc] init];
-        
+
+        // Standalone header, separate from the global switch.
+        [rootSpecifiers addObject:[PSSpecifier emptyGroupSpecifier]];
+        _headerSpecifier = VDTStandaloneHeaderSpecifier(@"Vedette",
+            VDTLoc(self.class, @"Per-process CPU, priority and memory control."), @"vedette");
+        [self applyVersionToHeader];
+        [rootSpecifiers addObject:_headerSpecifier];
+
         //Tweak
         PSSpecifier *tweakEnabledGroupSpec = [PSSpecifier preferenceSpecifierNamed:@"" target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
-        //[tweakEnabledGroupSpec setProperty:@"Changing this requires a respring using the dedicated \"Apply\" button." forKey:@"footerText"];
         [tweakEnabledGroupSpec setProperty:VDTLoc(self.class, @"Only individually enabled rules are applied. Turning this off keeps your saved rules.") forKey:@"footerText"];
         [rootSpecifiers addObject:tweakEnabledGroupSpec];
-        [rootSpecifiers addObject:VDTHeaderSpecifier(@"Vedette",
-            VDTLoc(self.class, @"Simple, selective CPU control for apps and daemons."), @"vedette")];
-        
+
         PSSpecifier *tweakEnabledSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Enable Vedette") target:self set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:) detail:nil cell:PSSwitchCell edit:nil];
         [tweakEnabledSpec setProperty:VDTLoc(self.class, @"Enable Vedette") forKey:@"label"];
         [tweakEnabledSpec setProperty:@"enabled" forKey:@"key"];
         [tweakEnabledSpec setProperty:@YES forKey:@"default"];
         [tweakEnabledSpec setProperty:VEDETTE_IDENTIFIER forKey:@"defaults"];
         [tweakEnabledSpec setProperty:PREFS_CHANGED_NN forKey:@"PostNotification"];
+        [tweakEnabledSpec setProperty:VDTIconTile(@"power", VDTAccentColor()) forKey:@"iconImage"];
         [rootSpecifiers addObject:tweakEnabledSpec];
-        
-        
-        [tweakEnabledSpec setProperty:VDTSettingsSymbol(@"power") forKey:@"iconImage"];
 
         //Manage
         PSSpecifier *manageGroupSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Process rules") target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
-        [manageGroupSpec setProperty:VDTLoc(self.class, @"Enabled rules are pinned first. Status reflects your saved configuration, not live CPU activity.") forKey:@"footerText"];
+        [manageGroupSpec setProperty:VDTLoc(self.class, @"Enabled rules are listed first. Status shows saved settings, not live activity.") forKey:@"footerText"];
         [rootSpecifiers addObject:manageGroupSpec];
-        
+
         //Apps
         PSSpecifier *altListSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Applications") target:nil set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:) detail:NSClassFromString(@"VDTApplicationListSubcontrollerController") cell:PSLinkListCell edit:nil];
         [altListSpec setProperty:@"VDTProcessConfiguration" forKey:@"subcontrollerClass"];
@@ -94,20 +105,20 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
         [altListSpec setProperty:@NO forKey:@"alphabeticIndexingEnabled"];
         [altListSpec setProperty:@NO forKey:@"showIdentifiersAsSubtitle"];
         [altListSpec setProperty:@(VDTConfigTypeApp) forKey:@"configurationType"];
-        [altListSpec setProperty:VDTSettingsSymbol(@"square.grid.2x2") forKey:@"iconImage"];
+        [altListSpec setProperty:VDTIconTile(@"square.grid.2x2.fill", UIColor.systemBlueColor) forKey:@"iconImage"];
         [rootSpecifiers addObject:altListSpec];
 
         //App extensions
         PSSpecifier *extensionListSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"App extensions")
             target:nil set:nil get:nil detail:VDTExtensionListController.class cell:PSLinkCell edit:nil];
-        [extensionListSpec setProperty:VDTSettingsSymbol(@"puzzlepiece.extension") forKey:@"iconImage"];
+        [extensionListSpec setProperty:VDTIconTile(@"puzzlepiece.extension.fill", UIColor.systemPurpleColor) forKey:@"iconImage"];
         [rootSpecifiers addObject:extensionListSpec];
 
         //Daemons
         PSSpecifier *daemonListSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Daemons") target:nil set:nil get:nil detail:NSClassFromString(@"VDTDaemonListController") cell:PSLinkCell edit:nil];
-        [daemonListSpec setProperty:VDTSettingsSymbol(@"gearshape.2") forKey:@"iconImage"];
+        [daemonListSpec setProperty:VDTIconTile(@"gearshape.2.fill", UIColor.systemGrayColor) forKey:@"iconImage"];
         [rootSpecifiers addObject:daemonListSpec];
-        
+
         //Backup
         PSSpecifier *backupGroupSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Backup") target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
         [backupGroupSpec setProperty:VDTLoc(self.class, @"Export saves every rule to a file you can keep in Files or share. Importing replaces the current rules; the previous rules are kept as a backup.") forKey:@"footerText"];
@@ -115,44 +126,64 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
 
         PSSpecifier *exportSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Export rules") target:self set:nil get:nil detail:nil cell:PSButtonCell edit:nil];
         [exportSpec setButtonAction:@selector(exportRules:)];
-        [exportSpec setProperty:VDTSettingsSymbol(@"square.and.arrow.up") forKey:@"iconImage"];
+        [exportSpec setProperty:VDTIconTile(@"square.and.arrow.up", UIColor.systemGreenColor) forKey:@"iconImage"];
+        // Greyed out until there is something to export.
+        [exportSpec setProperty:@(VDTHasSavedRules()) forKey:@"enabled"];
+        _exportSpecifier = exportSpec;
         [rootSpecifiers addObject:exportSpec];
 
         PSSpecifier *importSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Import rules") target:self set:nil get:nil detail:nil cell:PSButtonCell edit:nil];
         [importSpec setButtonAction:@selector(importRules:)];
-        [importSpec setProperty:VDTSettingsSymbol(@"square.and.arrow.down") forKey:@"iconImage"];
+        [importSpec setProperty:VDTIconTile(@"square.and.arrow.down", UIColor.systemGreenColor) forKey:@"iconImage"];
         [rootSpecifiers addObject:importSpec];
 
-        //reset
+        //reset: alone in its own group, destructive.
         PSSpecifier *resetGroupSpec = [PSSpecifier preferenceSpecifierNamed:@"" target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
         [resetGroupSpec setProperty:VDTLoc(self.class, @"Remove saved rules and request restoration of system CPU limits.") forKey:@"footerText"];
         [rootSpecifiers addObject:resetGroupSpec];
-        
+
         PSSpecifier *resetSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Reset settings") target:self set:nil get:nil detail:nil cell:PSButtonCell edit:nil];
         [resetSpec setProperty:VDTLoc(self.class, @"Reset settings") forKey:@"label"];
         [resetSpec setButtonAction:@selector(reset)];
-        [resetSpec setProperty:VDTSettingsSymbol(@"arrow.counterclockwise") forKey:@"iconImage"];
+        [resetSpec setProperty:@YES forKey:@"vdtDestructive"];
+        [resetSpec setProperty:VDTIconTile(@"arrow.counterclockwise", UIColor.systemRedColor) forKey:@"iconImage"];
         [rootSpecifiers addObject:resetSpec];
 
-        // Respring lives here instead of the navigation bar: rule changes never
-        // need it, so it should not be one accidental tap away on every visit.
-        PSSpecifier *respringSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Respring") target:self set:nil get:nil detail:nil cell:PSButtonCell edit:nil];
-        [respringSpec setButtonAction:@selector(confirmRespring)];
-        [respringSpec setProperty:VDTSettingsSymbol(@"arrow.clockwise.circle") forKey:@"iconImage"];
-        [rootSpecifiers addObject:respringSpec];
-        
-        PSSpecifier *aboutGroup = [PSSpecifier emptyGroupSpecifier];
-        [aboutGroup setProperty:VDTLoc(self.class, @"Built on Vedette by udevs. Interface by doimty.") forKey:@"footerText"];
-        [rootSpecifiers addObject:aboutGroup];
+        // About carries the source link, version, license and Respring.
+        [rootSpecifiers addObject:[PSSpecifier emptyGroupSpecifier]];
         PSSpecifier *about = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"About Vedette")
             target:nil set:nil get:nil detail:VDTAboutListController.class cell:PSLinkCell edit:nil];
-        [about setProperty:VDTSettingsSymbol(@"info.circle") forKey:@"iconImage"];
+        [about setProperty:VDTIconTile(@"info.circle.fill", VDTSlateColor()) forKey:@"iconImage"];
         [rootSpecifiers addObject:about];
 
         _specifiers = rootSpecifiers;
     }
     
     return _specifiers;
+}
+
+- (void)applyVersionToHeader {
+    __weak typeof(self) weakSelf = self;
+    VDTLoadPackageVersion(^(NSString *version) {
+        VDTRootListController *strongSelf = weakSelf;
+        PSSpecifier *header = strongSelf ? strongSelf->_headerSpecifier : nil;
+        if (!header || version.length == 0) return;
+        NSString *line = [NSString stringWithFormat:VDTLoc(VDTRootListController.class, @"Version %@"), version];
+        if ([[header propertyForKey:@"headerVersion"] isEqualToString:line]) return;
+        [header setProperty:line forKey:@"headerVersion"];
+        if (strongSelf.isViewLoaded && [strongSelf->_specifiers containsObject:header])
+            [strongSelf reloadSpecifier:header animated:NO];
+    });
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    // Rules may have been created or removed on a sub-page.
+    NSNumber *hasRules = @(VDTHasSavedRules());
+    if (_exportSpecifier && ![[_exportSpecifier propertyForKey:@"enabled"] isEqual:hasRules]) {
+        [_exportSpecifier setProperty:hasRules forKey:@"enabled"];
+        [self reloadSpecifier:_exportSpecifier animated:NO];
+    }
 }
 
 -(void)viewDidLoad {
@@ -183,24 +214,9 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
     // PSListController may omit optional willDisplayCell on iOS 15.
     UITableViewCell *cell = [super tableView:tableView cellForRowAtIndexPath:indexPath];
     VDTStyleCell(cell);
+    if ([[[self specifierAtIndexPath:indexPath] propertyForKey:@"vdtDestructive"] boolValue])
+        cell.textLabel.textColor = UIColor.systemRedColor;
     return cell;
-}
-
-- (void)confirmRespring {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:VDTLoc(self.class, @"Respring")
-        message:VDTLoc(self.class, @"Restart the system interface? This is not required for ordinary rule changes.")
-        preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:VDTLoc(self.class, @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
-    [alert addAction:[UIAlertAction actionWithTitle:VDTLoc(self.class, @"Respring") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
-        [self _reallyRespring];
-    }]];
-    [self presentViewController:alert animated:YES completion:nil];
-}
-
--(void)_reallyRespring{
-    NSURL *relaunchURL = [NSURL URLWithString:@"prefs:root=Vedette"];
-    SBSRelaunchAction *restartAction = [NSClassFromString(@"SBSRelaunchAction") actionWithReason:@"RestartRenderServer" options:4 targetURL:relaunchURL];
-    [[NSClassFromString(@"FBSSystemService") sharedService] sendActions:[NSSet setWithObject:restartAction] withResult:nil];
 }
 
 - (id)readPreferenceValue:(PSSpecifier*)specifier {
@@ -212,11 +228,11 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
 }
 
 -(void)reset{
-    
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Vedette" message:VDTLoc(self.class, @"Remove all saved rules and request restoration of system defaults?") preferredStyle:UIAlertControllerStyleAlert];
-    
-    UIAlertAction *yesAction = [UIAlertAction actionWithTitle:VDTLoc(self.class, @"Reset settings") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action){
-        
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:VDTLoc(self.class, @"Restore default settings?")
+        message:VDTLoc(self.class, @"All saved rules are removed and system defaults are requested.")
+        preferredStyle:UIAlertControllerStyleAlert];
+
+    UIAlertAction *yesAction = [UIAlertAction actionWithTitle:VDTLoc(self.class, @"Reset") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action){
         NSError *error = nil;
         [[NSFileManager defaultManager] removeItemAtPath:PREFS_PATH_TMP error:nil];
 
@@ -228,23 +244,18 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
         }
 
         [[NSFileManager defaultManager] copyItemAtPath:PREFS_PATH toPath:PREFS_PATH_TMP error:&error];
-        
+
         void (^errorAlert)(NSError *) = ^(NSError *err){
-            UIAlertController *alertFailed = [UIAlertController alertControllerWithTitle:@"Vedette" message:[NSString stringWithFormat:VDTLoc(self.class, @"Failed to reset. %@"), err.localizedDescription] preferredStyle:UIAlertControllerStyleAlert];
-            UIAlertAction *okAction = [UIAlertAction actionWithTitle:VDTLoc(self.class, @"OK") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-            }];
-            [alertFailed addAction:okAction];
-            
-            [self presentViewController:alertFailed animated:YES completion:nil];
+            [self presentNoticeWithTitle:VDTLoc(self.class, @"Reset failed") message:err.localizedDescription];
         };
-        
+
         if (error){
             errorAlert(error);
             return;
         }
-        
+
         [[NSFileManager defaultManager] removeItemAtPath:PREFS_PATH error:&error];
-        
+
         if (error){
             errorAlert(error);
             return;
@@ -254,23 +265,20 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
             [self reloadSpecifiers];
         }
     }];
-    
-    UIAlertAction *noAction = [UIAlertAction actionWithTitle:VDTLoc(self.class, @"Cancel") style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
-    }];
-    
+
+    UIAlertAction *noAction = [UIAlertAction actionWithTitle:VDTLoc(self.class, @"Cancel") style:UIAlertActionStyleCancel handler:nil];
+
     [alert addAction:yesAction];
     [alert addAction:noAction];
-    
+
     [self presentViewController:alert animated:YES completion:nil];
-    
-    
-    
 }
 
 #pragma mark - Backup
 
-- (void)presentNotice:(NSString *)message {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Vedette" message:message preferredStyle:UIAlertControllerStyleAlert];
+// Alert titles state the outcome or question itself, never just the app name.
+- (void)presentNoticeWithTitle:(NSString *)title message:(NSString *)message {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message.length ? message : nil preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:VDTLoc(self.class, @"OK") style:UIAlertActionStyleDefault handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
@@ -287,7 +295,7 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
 - (void)exportRules:(PSSpecifier *)specifier {
     id rules = [NSDictionary dictionaryWithContentsOfFile:PREFS_PATH];
     if (![rules isKindOfClass:[NSDictionary class]] || [rules count] == 0) {
-        [self presentNotice:VDTLoc(self.class, @"There are no saved rules to export yet.")];
+        [self presentNoticeWithTitle:VDTLoc(self.class, @"Nothing to export") message:VDTLoc(self.class, @"There are no saved rules to export yet.")];
         return;
     }
     NSDateFormatter *formatter = [NSDateFormatter new];
@@ -298,7 +306,7 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
     NSError *error = nil;
     NSData *data = [NSPropertyListSerialization dataWithPropertyList:rules format:NSPropertyListXMLFormat_v1_0 options:0 error:&error];
     if (!data || ![data writeToURL:url options:NSDataWritingAtomic error:&error]) {
-        [self presentNotice:[NSString stringWithFormat:VDTLoc(self.class, @"Export failed. %@"), error.localizedDescription ?: @""]];
+        [self presentNoticeWithTitle:VDTLoc(self.class, @"Export failed") message:error.localizedDescription];
         return;
     }
     UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
@@ -328,11 +336,11 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
     id rules = (data.length > 0 && data.length <= VDT_RULES_IMPORT_LIMIT) ?
         [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:NULL error:nil] : nil;
     if (!VDTLooksLikeVedetteRules(rules)) {
-        [self presentNotice:VDTLoc(self.class, @"This file is not a Vedette rules backup.")];
+        [self presentNoticeWithTitle:VDTLoc(self.class, @"Can't import this file") message:VDTLoc(self.class, @"This file is not a Vedette rules backup.")];
         return;
     }
-    UIAlertController *confirm = [UIAlertController alertControllerWithTitle:VDTLoc(self.class, @"Import rules")
-        message:VDTLoc(self.class, @"Replace all current rules with the imported file? Your current rules are kept as a backup.")
+    UIAlertController *confirm = [UIAlertController alertControllerWithTitle:VDTLoc(self.class, @"Replace current rules?")
+        message:VDTLoc(self.class, @"Your current rules are kept as a backup.")
         preferredStyle:UIAlertControllerStyleAlert];
     [confirm addAction:[UIAlertAction actionWithTitle:VDTLoc(self.class, @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
     [confirm addAction:[UIAlertAction actionWithTitle:VDTLoc(self.class, @"Import") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
@@ -349,12 +357,14 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
         [fm copyItemAtPath:PREFS_PATH toPath:previous error:nil];
     }
     if (![rules writeToFile:PREFS_PATH atomically:YES]) {
-        [self presentNotice:VDTLoc(self.class, @"Import failed. The current rules were not changed.")];
+        [self presentNoticeWithTitle:VDTLoc(self.class, @"Import failed") message:VDTLoc(self.class, @"The current rules were not changed.")];
         return;
     }
     // runningboardd reloads and retires targets whose rules disappeared.
     VDTPostPrefsChanged();
+    // Success needs no OK alert: a haptic and the refreshed list confirm it.
+    UINotificationFeedbackGenerator *feedback = [UINotificationFeedbackGenerator new];
+    [feedback notificationOccurred:UINotificationFeedbackTypeSuccess];
     [self reloadSpecifiers];
-    [self presentNotice:VDTLoc(self.class, @"Rules imported.")];
 }
 @end

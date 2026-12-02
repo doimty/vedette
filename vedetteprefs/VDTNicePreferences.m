@@ -114,7 +114,7 @@ id VDTNicePreferenceValueWithPrefs(NSString *identifier, VDTConfigType type, NSS
             target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
         NSString *footer = [self isProtectedTarget]
             ? VDTLoc(self.class, @"Nice cannot be enabled for this protected process. The value can still be saved.")
-            : VDTLoc(self.class, @"Nice is independent of CPU limits. Turning this switch off restores the captured original value, not necessarily 0. Lower values have higher priority.");
+            : VDTLoc(self.class, @"Lower values mean higher priority; turning it off restores the original value.");
         [niceGroup setProperty:footer forKey:@"footerText"];
         [_specifiers addObject:niceGroup];
 
@@ -144,11 +144,14 @@ id VDTNicePreferenceValueWithPrefs(NSString *identifier, VDTConfigType type, NSS
         [value setProperty:VEDETTE_IDENTIFIER forKey:@"defaults"];
         _valueSpecifier = value;
         [_specifiers addObject:value];
+        // The owner shows the value row only while the saved switch is on. A
+        // protected target cannot be switched on, so its value stays editable.
+        if (![self isProtectedTarget]) [enabled setProperty:@[value] forKey:@"vdtDisclosureRows"];
 
         if (self.configurationType == VDTConfigTypeExtension) {
             _inheritanceSpecifier = [PSSpecifier emptyGroupSpecifier];
             [_inheritanceSpecifier setProperty:VDTLoc(self.class,
-                @"Without its own nice fields, this extension follows its app's nice rule. Saving a switch or value creates an independent nice rule; CPU and resource rules are unchanged.") forKey:@"footerText"];
+                @"Without its own nice settings, this extension follows its app.") forKey:@"footerText"];
             [_specifiers addObject:_inheritanceSpecifier];
             _followSpecifier = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Follow containing app nice")
                 target:self set:nil get:nil detail:nil cell:PSButtonCell edit:nil];
@@ -176,8 +179,8 @@ id VDTNicePreferenceValueWithPrefs(NSString *identifier, VDTConfigType type, NSS
 
 - (void)confirmFollowContainingAppNice {
     if (self.configurationType != VDTConfigTypeExtension) return;
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:VDTLoc(self.class, @"Follow containing app nice")
-        message:VDTLoc(self.class, @"Remove only this extension's nice settings and follow its app? CPU, memory and Jetsam rules will be kept.")
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:VDTLoc(self.class, @"Follow the app's nice rule?")
+        message:VDTLoc(self.class, @"Remove only this extension's nice settings and follow its app? CPU, memory and reclaim priority rules are kept.")
         preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:VDTLoc(self.class, @"Cancel")
         style:UIAlertActionStyleCancel handler:nil]];
