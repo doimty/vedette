@@ -1,0 +1,32 @@
+#!/bin/bash
+set -u
+# One-time rule migration: com.udevs.vedette.plist -> com.doimty.vedette.plist.
+# The legacy file is kept as *.migrated; an existing new file is never overwritten.
+migrate_prefs() {
+    dir="$1"
+    old="$dir/com.udevs.vedette.plist"
+    new="$dir/com.doimty.vedette.plist"
+    if [ -f "$old" ] && [ ! -e "$new" ]; then
+        if cp -p "$old" "$new"; then
+            mv -f "$old" "$old.migrated" || true
+            echo "Vedette: migrated rules to $new"
+        else
+            echo "Vedette: rule migration failed; legacy file kept." >&2
+        fi
+    fi
+}
+migrate_prefs /var/jb/var/mobile/Library/Preferences
+migrate_prefs /var/mobile/Library/Preferences
+# Rootless counterpart of the RootHide resume gate. Never discard the journal,
+# and never leave dpkg half-configured because of an advisory control step.
+ctl=/var/jb/usr/libexec/vedette-nicectl
+if [ ! -x "$ctl" ]; then
+    echo 'Vedette: nice control tool missing; continuing package configuration.' >&2
+else
+    "$ctl" resource-resume || echo "Vedette: resource resume failed (errno=$?); journal retained." >&2
+    "$ctl" resume || echo "Vedette: nice resume failed (errno=$?); continuing package configuration." >&2
+fi
+
+echo "Killing runningboardd..."
+killall -9 runningboardd || true
+exit 0

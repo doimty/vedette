@@ -1,4 +1,4 @@
-name: Build Vedette roothide
+name: Build Vedette rootless and roothide
 
 on:
   workflow_dispatch:
@@ -9,9 +9,13 @@ on:
       - roothide-stable-marker2
       - roothide-no-rb-probe1
       - roothide-stable-probe3
+      - fix/proc-identity-guard
+      - release/1.1.13
+      - fix/resource-comfort-20261030
     paths:
       - '.github/workflows/roothide-build.yml'
       - '**/*.h'
+      - '**/*.c'
       - '**/*.m'
       - '**/*.mm'
       - '**/*.xm'
@@ -20,40 +24,106 @@ on:
       - 'control'
       - 'layout/**'
       - 'vedetteprefs/**'
+      - 'tests/**'
 
 jobs:
+  validate:
+    name: Host and native regressions (once)
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - name: Select pinned Xcode 16.4
+        run: |
+          sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
+          test "$(xcodebuild -version | head -n 1)" = "Xcode 16.4"
+          test "$(xcrun --sdk iphoneos --show-sdk-version)" = "18.5"
+      - name: Install host packaging test tool
+        run: command -v dpkg-deb || brew install dpkg
+      - name: Run host regression tests
+        run: |
+          set -o pipefail
+          bash ci/run_host_tests.sh 2>&1 | tee host-regressions.log
+      - name: Preserve native verification log
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: vedette-native-verification
+          path: host-regressions.log
+          if-no-files-found: warn
+
   package:
-    name: Package (roothide)
-    runs-on: macos-14
+    needs: validate
+    name: Package (${{ matrix.scheme }})
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scheme: roothide
+            package_arch: iphoneos-arm64e
+            prefix: ''
+          - scheme: rootless
+            package_arch: iphoneos-arm64
+            prefix: '/var/jb'
 
     env:
       THEOS: ${{ github.workspace }}/theos
-      THEOS_PACKAGE_SCHEME: roothide
+      THEOS_PACKAGE_SCHEME: ${{ matrix.scheme }}
+      PACKAGE_ARCH: ${{ matrix.package_arch }}
+      PACKAGE_PREFIX: ${{ matrix.prefix }}
+      PACKAGE_VERSION: 1.1.15-1
       FINALPACKAGE: 1
-      PREFIX: /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/
+      PREFIX: /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
 
-      - name: Select Xcode
-        run: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+      - name: Select pinned Xcode 16.4
+        run: |
+          sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
+          xcode_version="$(xcodebuild -version)"
+          test "${xcode_version%%$'\n'*}" = "Xcode 16.4"
+          test "$(xcrun --sdk iphoneos --show-sdk-version)" = "18.5"
+          printf '%s\n' "$xcode_version"
+          xcrun clang --version
+          xcrun ld -version_details
+          xcrun --sdk iphoneos --show-sdk-version
 
       - name: Install packaging tools
         run: |
           brew update
+          brew_prefix="$(brew --prefix)"
+          if [ -L "$brew_prefix/bin/openssl" ] && [ "$(readlink "$brew_prefix/bin/openssl")" = "$brew_prefix/opt/openssl@1.1/bin/openssl" ]; then
+            unlink "$brew_prefix/bin/openssl"
+          fi
           brew install dpkg ldid make
 
       - name: Install roothide Theos
         run: |
-          git clone --recursive https://github.com/roothide/theos.git "$THEOS"
-          git -C "$THEOS" checkout --detach 88506b2c22e9e07dd4ed055f23c9e398a117a2c7
+          git init "$THEOS"
+          git -C "$THEOS" remote add origin https://github.com/roothide/theos.git
+          git -C "$THEOS" fetch --depth 1 origin 88506b2c22e9e07dd4ed055f23c9e398a117a2c7
+          git -C "$THEOS" checkout --detach FETCH_HEAD
+          test "$(git -C "$THEOS" rev-parse HEAD)" = "88506b2c22e9e07dd4ed055f23c9e398a117a2c7"
+          git -C "$THEOS" submodule sync --recursive
+          git -C "$THEOS" submodule update --init --recursive
+          test -z "$(git -C "$THEOS" submodule status --recursive | grep '^[+-]' || true)"
 
       - name: Install iPhoneOS16.5 SDK
         run: |
-          git clone --depth 1 --filter=blob:none --sparse https://github.com/theos/sdks.git /tmp/theos-sdks
-          git -C /tmp/theos-sdks checkout --detach 0222fd5413cf4b9af096f37b4621afa2688572f7
+          git init /tmp/theos-sdks
+          git -C /tmp/theos-sdks remote add origin https://github.com/theos/sdks.git
+          git -C /tmp/theos-sdks sparse-checkout init --cone
           git -C /tmp/theos-sdks sparse-checkout set iPhoneOS16.5.sdk
+          git -C /tmp/theos-sdks fetch --depth 1 origin 0222fd5413cf4b9af096f37b4621afa2688572f7
+          git -C /tmp/theos-sdks checkout --detach FETCH_HEAD
+          test "$(git -C /tmp/theos-sdks rev-parse HEAD)" = "0222fd5413cf4b9af096f37b4621afa2688572f7"
           mkdir -p "$THEOS/sdks"
           cp -R /tmp/theos-sdks/iPhoneOS16.5.sdk "$THEOS/sdks/"
 
@@ -80,23 +150,110 @@ jobs:
       - name: Build AltList for Theos vendor
         run: |
           export PATH="/opt/homebrew/opt/make/libexec/gnubin:$THEOS/bin:$PATH"
-          git clone --depth 1 https://github.com/opa334/AltList.git /tmp/AltList
+          git init /tmp/AltList
+          git -C /tmp/AltList remote add origin https://github.com/opa334/AltList.git
+          git -C /tmp/AltList fetch --depth 1 origin 9db09f92eff0404ae7fa9c2fe6c25ba13d5e02d7
+          git -C /tmp/AltList checkout --detach FETCH_HEAD
+          test "$(git -C /tmp/AltList rev-parse HEAD)" = "9db09f92eff0404ae7fa9c2fe6c25ba13d5e02d7"
           make -C /tmp/AltList clean THEOS_PACKAGE_SCHEME=rootless SDKVERSION=16.5
           make -C /tmp/AltList FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless SDKVERSION=16.5
-          mkdir -p "$THEOS/vendor/include/AltList" "$THEOS/vendor/lib" "$THEOS/vendor/lib/iphone/roothide"
+          mkdir -p "$THEOS/vendor/include/AltList" "$THEOS/vendor/lib" "$THEOS/vendor/lib/iphone/$THEOS_PACKAGE_SCHEME"
           cp -R /tmp/AltList/.theos/obj/AltList.framework "$THEOS/vendor/lib/"
-          cp -R /tmp/AltList/.theos/obj/AltList.framework "$THEOS/vendor/lib/iphone/roothide/"
+          cp -R /tmp/AltList/.theos/obj/AltList.framework "$THEOS/vendor/lib/iphone/$THEOS_PACKAGE_SCHEME/"
           cp /tmp/AltList/*.h "$THEOS/vendor/include/AltList/"
 
       - name: Build package
         run: |
+          set -o pipefail
           export PATH="/opt/homebrew/opt/make/libexec/gnubin:$THEOS/bin:$PATH"
-          make clean SDKVERSION=16.5
-          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide SDKVERSION=16.5
+          test -d "$THEOS/sdks/iPhoneOS16.5.sdk"
+          system_sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          test -d "$system_sdk"
+          make clean TARGET=iphone:clang:18.5:15.0 SYSROOT="$system_sdk"
+          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME="$THEOS_PACKAGE_SCHEME" TARGET=iphone:clang:18.5:15.0 SYSROOT="$system_sdk" 2>&1 | tee /tmp/vedette-build.log
+          python3 -B tests/canonicalize_nice_deb.py "packages/com.doimty.vedette_${PACKAGE_VERSION}_${PACKAGE_ARCH}.deb" "$THEOS_PACKAGE_SCHEME"
+
+      - name: Verify package artifact
+        run: |
+          test -s /tmp/vedette-build.log
+          ! grep -qi 'incompatible arm64e' /tmp/vedette-build.log
+          test "$(find packages -maxdepth 1 -name '*.deb' | wc -l | tr -d ' ')" = "1"
+          deb="packages/com.doimty.vedette_${PACKAGE_VERSION}_${PACKAGE_ARCH}.deb"
+          test -s "$deb"
+          test "$(dpkg-deb -f "$deb" Package)" = "com.doimty.vedette"
+          test "$(dpkg-deb -f "$deb" Version)" = "$PACKAGE_VERSION"
+          test "$(dpkg-deb -f "$deb" Conflicts)" = "com.udevs.vedette"
+          test "$(dpkg-deb -f "$deb" Replaces)" = "com.udevs.vedette"
+          test "$(dpkg-deb -f "$deb" Maintainer)" = "doimty"
+          test "$(dpkg-deb -f "$deb" Architecture)" = "$PACKAGE_ARCH"
+          rm -rf /tmp/vedette-package
+          dpkg-deb -x "$deb" /tmp/vedette-package
+          dylib="$(find /tmp/vedette-package -name 'Vedette.dylib' -print -quit)"
+          prefs_binary="$(find /tmp/vedette-package -path '*/VedettePrefs.bundle/VedettePrefs' -print -quit)"
+          test -n "$dylib"
+          test -n "$prefs_binary"
+          test "${dylib#/tmp/vedette-package}" = "$PACKAGE_PREFIX/Library/MobileSubstrate/DynamicLibraries/Vedette.dylib"
+          test "${prefs_binary#/tmp/vedette-package}" = "$PACKAGE_PREFIX/Library/PreferenceBundles/VedettePrefs.bundle/VedettePrefs"
+          if [ "$THEOS_PACKAGE_SCHEME" = roothide ]; then
+            otool -D "$dylib" | grep -q '@loader_path/.jbroot/'
+          else
+            otool -D "$dylib" | grep -q '@rpath/Vedette.dylib'
+          fi
+          python3 -B tests/verify_nice_archive.py "$deb" "$THEOS_PACKAGE_SCHEME"
+          nicectl="/tmp/vedette-package$PACKAGE_PREFIX/usr/libexec/vedette-nicectl"
+          test -x "$nicectl"
+          nm -u "$dylib" > /tmp/vedette-main-imports.txt
+          nm -u "$nicectl" > /tmp/vedette-nicectl-imports.txt
+          grep -Eq '(^|[[:space:]])_setpriority$' /tmp/vedette-main-imports.txt
+          ! grep -Eq '(^|[[:space:]])_setpriority$' /tmp/vedette-nicectl-imports.txt
+          for binary in "$dylib" "$prefs_binary" "$nicectl"; do
+            lipo "$binary" -verify_arch arm64 arm64e
+            otool -l "$binary" > /tmp/vedette-load-commands.txt
+            grep -q 'LC_DYLD_CHAINED_FIXUPS' /tmp/vedette-load-commands.txt
+            ! grep -q 'LC_DYLD_INFO_ONLY' /tmp/vedette-load-commands.txt
+            grep -q 'LC_CODE_SIGNATURE' /tmp/vedette-load-commands.txt
+            test "$(awk '$1 == "minos" { print $2 }' /tmp/vedette-load-commands.txt | sort -u)" = "15.0"
+            test "$(awk '$1 == "sdk" { print $2 }' /tmp/vedette-load-commands.txt | sort -u)" = "18.5"
+          done
+          python3 -B tests/verify_preferences_resources.py "/tmp/vedette-package$PACKAGE_PREFIX"
+          python3 -B tests/verify_release_layout.py "$deb" "$THEOS_PACKAGE_SCHEME"
+          dpkg-deb -e "$deb" /tmp/vedette-control
+          for script in /tmp/vedette-control/preinst /tmp/vedette-control/postinst /tmp/vedette-control/prerm /tmp/vedette-control/postrm; do
+            test ! -f "$script" || bash -n "$script"
+          done
 
       - name: Upload deb packages
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: vedette-roothide-packages
+          name: vedette-${{ matrix.scheme }}-packages
           path: packages/*.deb
+          if-no-files-found: error
+
+      # Theos generates per-architecture dSYMs at link time before stripping.
+      # Discover the object roots instead of assuming where each subproject puts
+      # them; the collector still validates every root it is given and fails on
+      # anything unexpected. Runs after the deb upload, so a symbols problem
+      # cannot cost the installable package.
+      - name: Collect debug symbols
+        run: |
+          set -o pipefail
+          roots="$(find . -type d -path '*/.theos/obj' -not -path './theos/*' | sort)"
+          printf '%s\n' "$roots"
+          test -n "$roots"
+          arguments=()
+          for root in $roots; do arguments+=(--objects "$root"); done
+          python3 -B ci/collect_symbols.py "${arguments[@]}" --out symbols --require
+
+      - name: Verify debug symbols against the package
+        run: |
+          set -o pipefail
+          python3 -B ci/verify_symbols.py symbols --package-root /tmp/vedette-package --package-prefix "$PACKAGE_PREFIX" --manifest symbols/manifest.json 2>&1 | tee symbols/verify.log
+
+      - name: Upload debug symbols
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: vedette-${{ matrix.scheme }}-dsym
+          path: symbols/
+          include-hidden-files: true
+          retention-days: 90
           if-no-files-found: error

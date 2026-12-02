@@ -23,37 +23,85 @@
 #import "CHPDaemonInfo.h"
 #import "CHPDaemonList.h"
 #import "../VDTProcessConfiguration.h"
-#import "../../VDTShared.h"
+#import "../VDTListPresentation.h"
+#import "../VDTLocalization.h"
+#import "../VDTStyle.h"
 
 @interface PSListController()
 - (id)controllerForSpecifier:(PSSpecifier*)specifier;
 @end
 
-@implementation CHPDaemonListController
+@implementation VDTDaemonListController
 
 - (void)viewDidLoad
 {
-	[self applySearchControllerHideWhileScrolling:NO];
-	[[CHPDaemonList sharedInstance] addObserver:self];
-
-	if(![CHPDaemonList sharedInstance].loaded)
-	{
-		dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^
-		{
-			[[CHPDaemonList sharedInstance] updateDaemonListIfNeeded];
-		});
-	}
-	else
-	{
-		[self updateSuggestedDaemons];
-	}
-
 	[super viewDidLoad];
+	// Same as the Applications and App extensions lists: the search bar
+	// hides while scrolling.
+	[self applySearchControllerHideWhileScrolling:YES];
+	[[VDTDaemonList sharedInstance] addObserver:self];
+	// Pull to refresh forces a full rescan; opening uses the cached list.
+	UIRefreshControl *refresh = [UIRefreshControl new];
+	[refresh addTarget:self action:@selector(pullToRefresh:) forControlEvents:UIControlEventValueChanged];
+	self.table.refreshControl = refresh;
+}
+
+- (void)pullToRefresh:(UIRefreshControl *)control
+{
+	[self refreshDaemonRecords];
+	if (![VDTDaemonList sharedInstance].loading) [control endRefreshing];
+}
+
+- (void)dealloc
+{
+	[[VDTDaemonList sharedInstance] removeObserver:self];
+}
+
+- (void)viewWillAppear:(BOOL)animated
+{
+	_vdtVisible = NO;
+	// Keep the live table snapshot until the visible, superclass-managed reload.
+	_vdtNeedsReload = YES;
+	[super viewWillAppear:animated];
+	[[VDTDaemonList sharedInstance] updateDaemonListIfNeeded];
+}
+
+- (void)viewDidAppear:(BOOL)animated
+{
+	[super viewDidAppear:animated];
+	_vdtVisible = YES;
+	if (_vdtNeedsReload) [self reloadSpecifiers];
+}
+
+- (void)viewWillDisappear:(BOOL)animated
+{
+	_vdtVisible = NO;
+	[super viewWillDisappear:animated];
+}
+
+- (void)viewDidDisappear:(BOOL)animated
+{
+	[super viewDidDisappear:animated];
+	// Leaving mid-scan must not leave the spinner running on return.
+	[self.table.refreshControl endRefreshing];
+}
+
+- (void)reloadSpecifiers
+{
+	_vdtNeedsReload = YES;
+	if (!_vdtVisible) return;
+	_vdtNeedsReload = NO;
+	[super reloadSpecifiers];
+}
+
+- (void)refreshDaemonRecords
+{
+	[[VDTDaemonList sharedInstance] refresh];
 }
 
 - (NSString*)topTitle
 {
-	return @"Daemons";
+	return VDTLoc(self.class, @"Daemons");
 }
 
 - (NSString*)plistName
@@ -63,107 +111,94 @@
 
 - (NSMutableArray*)specifiers
 {
-	NSMutableArray* specifiers = [self valueForKey:@"_specifiers"];
-
-	if(!specifiers)
+	if (!_specifiers)
 	{
-		specifiers = [NSMutableArray new];
-
-        if (@available(iOS 11.0, *)){
-        }else{
-			[specifiers addObject:[PSSpecifier emptyGroupSpecifier]];
-			[specifiers addObject:[PSSpecifier emptyGroupSpecifier]];
-		}
-
-		if(![CHPDaemonList sharedInstance].loaded)
+		NSMutableArray *rows = [NSMutableArray new];
+		VDTDaemonList *catalog = [VDTDaemonList sharedInstance];
+		// A cached list counts as loaded for display while it is revalidated.
+		NSArray<VDTDaemonInfo *> *daemonList = catalog.daemonList;
+		if (!daemonList)
 		{
-			PSSpecifier* loadingIndicator = [PSSpecifier preferenceSpecifierNamed:@""
-							target:self
-							set:nil
-							get:nil
-							detail:nil
-							cell:[PSTableCell cellTypeFromString:@"PSSpinnerCell"]
-							edit:nil];
-
-			[specifiers addObject:loadingIndicator];
+			if (catalog.failed) {
+				PSSpecifier *status = [PSSpecifier emptyGroupSpecifier];
+				[status setProperty:VDTLoc(self.class, @"Unable to load Daemons.") forKey:@"footerText"];
+				[rows addObject:status];
+				[rows addObject:[self catalogRetrySpecifier]];
+			} else {
+				PSSpecifier *loading = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Loading…")
+					target:self set:nil get:nil detail:nil
+					cell:[PSTableCell cellTypeFromString:@"PSSpinnerCell"] edit:nil];
+				[rows addObject:loading];
+			}
+			_specifiers = rows;
 		}
 		else
 		{
-            _showsAllDaemons = YES;
-
-			NSArray<CHPDaemonInfo*>* daemonList = [CHPDaemonList sharedInstance].daemonList;
-
-			for(CHPDaemonInfo* info in daemonList)
+			_showsAllDaemons = YES;
+			for (VDTDaemonInfo *info in daemonList)
 			{
-				if(_showsAllDaemons || [_suggestedDaemons containsObject:[info displayName]])
-				{
-					if(_searchKey && ![_searchKey isEqualToString:@""])
-					{
-						if(![[info displayName] localizedStandardContainsString:_searchKey])
-						{
-							continue;
-						}
-					}
-					
-					PSSpecifier* specifier = [PSSpecifier preferenceSpecifierNamed:[info displayName]
-								target:self
-								set:nil
-								get:@selector(previewStringForSpecifier:)
-								detail:[VDTProcessConfiguration class]
-								cell:PSLinkListCell
-								edit:nil];
-                    [specifier setProperty:@(VDTConfigTypeDaemon) forKey:@"configurationType"];
-
-					[specifier setProperty:@YES forKey:@"enabled"];
-					[specifier setProperty:[info displayName] forKey:@"daemonName"];
-					[specifier setProperty:info forKey:@"daemonInfo"];
-
-					[specifiers addObject:specifier];
-				}
+				NSString *name = [info displayName];
+				if (![name isKindOfClass:[NSString class]] || name.length == 0) continue;
+				PSSpecifier *specifier = [PSSpecifier preferenceSpecifierNamed:name
+					target:self set:nil get:@selector(previewStringForSpecifier:)
+					detail:[VDTProcessConfiguration class] cell:PSLinkListCell edit:nil];
+				[specifier setProperty:@(VDTConfigTypeDaemon) forKey:@"configurationType"];
+				[specifier setProperty:@YES forKey:@"enabled"];
+				// Same grey gear tile as the root page's Daemons row; daemons
+				// have no app icon, so every list row keeps an icon.
+				[specifier setProperty:VDTIconTile(@"gearshape.2.fill", UIColor.systemGrayColor) forKey:@"iconImage"];
+				// Keep the original basename identity, including Apple daemons.
+				[specifier setProperty:[info displayName] forKey:@"daemonName"];
+				[specifier setProperty:info forKey:@"daemonInfo"];
+				[rows addObject:specifier];
+			}
+			NSString *query = [_searchKey copy] ?: @"";
+			_specifiers = VDTGroupedListSpecifiers(rows, @"daemonName", VDTConfigTypeDaemon,
+				self.class, ^BOOL(PSSpecifier *specifier) {
+					return query.length == 0 || [specifier.name localizedStandardContainsString:query];
+				}, query.length ? @"No Results" : @"No Daemons");
+			if (catalog.failed) {
+				NSMutableArray *withFailure = [_specifiers mutableCopy];
+				PSSpecifier *status = [PSSpecifier emptyGroupSpecifier];
+				[status setProperty:VDTLoc(self.class, @"Refresh failed. Showing the previous list.") forKey:@"footerText"];
+				[withFailure addObject:status];
+				[withFailure addObject:[self catalogRetrySpecifier]];
+				_specifiers = withFailure;
 			}
 		}
-
-		[self setValue:specifiers forKey:@"_specifiers"];
 	}
-
-	return specifiers;
+	return _specifiers;
 }
 
-extern NSString* previewStringForSettings(NSDictionary* settings);
+- (PSSpecifier *)catalogRetrySpecifier
+{
+	PSSpecifier *retry = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Retry")
+		target:self set:nil get:nil detail:nil cell:PSButtonCell edit:nil];
+	[retry setButtonAction:@selector(refreshDaemonRecords)];
+	return retry;
+}
 
 - (id)previewStringForSpecifier:(PSSpecifier*)specifier
 {
-    return [valueForProcessConfigKey([specifier propertyForKey:@"daemonName"], @"enabled", nil, VDTConfigTypeDaemon) boolValue] ? @"Enabled" : @"";
+	return VDTListConfigurationEnabled([specifier propertyForKey:@"daemonName"], VDTConfigTypeDaemon, nil)
+		? VDTLoc(self.class, @"On") : @"";
 }
 
 - (void)reloadValueOfSelectedSpecifier
 {
-	UITableView* tableView = [self valueForKey:@"_table"];
-	for(NSIndexPath* selectedIndexPath in tableView.indexPathsForSelectedRows)
-	{
-		PSSpecifier* specifier = [self specifierAtIndex:[self indexForIndexPath:selectedIndexPath]];
-		[self reloadSpecifier:specifier];
-	}
+	// The previous index path may now belong to another group, or to no row.
+	[self reloadSpecifiers];
 }
 
-- (void)updateSuggestedDaemons
+- (void)daemonListDidUpdate:(VDTDaemonList*)list
 {
-	NSMutableSet* suggestedDaemons = [NSMutableSet new];
-
-	for(CHPDaemonInfo* info in [CHPDaemonList sharedInstance].daemonList)
+	// The enumerator currently delivers on main; also tolerate an off-main caller.
+	if (![NSThread isMainThread])
 	{
-		if([info.linkedFrameworkIdentifiers containsObject:@"com.apple.UIKit"])
-		{
-			[suggestedDaemons addObject:[info displayName]];
-		}
+		dispatch_async(dispatch_get_main_queue(), ^{ [self daemonListDidUpdate:list]; });
+		return;
 	}
-
-	_suggestedDaemons = [suggestedDaemons copy];
-}
-
-- (void)daemonListDidUpdate:(CHPDaemonList*)list
-{
-	[self updateSuggestedDaemons];
+	if (!list.loading) [self.table.refreshControl endRefreshing];
 	[self reloadSpecifiers];
 }
 
