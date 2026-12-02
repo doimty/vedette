@@ -170,12 +170,25 @@ index d2a4499..57802ae 100644
  	[self updateDaemonListIfNeeded];
  }
 diff --git a/vedetteprefs/ChoicyPreferences/CHPDaemonListController.m b/vedetteprefs/ChoicyPreferences/CHPDaemonListController.m
-index 56c5c6d..7d5b269 100644
+index 56c5c6d..8e8278b 100644
 --- a/vedetteprefs/ChoicyPreferences/CHPDaemonListController.m
 +++ b/vedetteprefs/ChoicyPreferences/CHPDaemonListController.m
-@@ -37,9 +37,16 @@
+@@ -25,6 +25,7 @@
+ #import "../VDTProcessConfiguration.h"
+ #import "../VDTListPresentation.h"
+ #import "../VDTLocalization.h"
++#import "../VDTStyle.h"
+ 
+ @interface PSListController()
+ - (id)controllerForSpecifier:(PSSpecifier*)specifier;
+@@ -35,11 +36,20 @@
+ - (void)viewDidLoad
+ {
  	[super viewDidLoad];
- 	[self applySearchControllerHideWhileScrolling:NO];
+-	[self applySearchControllerHideWhileScrolling:NO];
++	// Same as the Applications and App extensions lists: the search bar
++	// hides while scrolling.
++	[self applySearchControllerHideWhileScrolling:YES];
  	[[VDTDaemonList sharedInstance] addObserver:self];
 -	self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
 -		initWithTitle:VDTLoc(self.class, @"Refresh") style:UIBarButtonItemStylePlain
@@ -193,7 +206,7 @@ index 56c5c6d..7d5b269 100644
  }
  
  - (void)dealloc
-@@ -69,6 +76,13 @@
+@@ -69,6 +79,13 @@
  	[super viewWillDisappear:animated];
  }
  
@@ -207,7 +220,7 @@ index 56c5c6d..7d5b269 100644
  - (void)reloadSpecifiers
  {
  	_vdtNeedsReload = YES;
-@@ -98,7 +112,9 @@
+@@ -98,7 +115,9 @@
  	{
  		NSMutableArray *rows = [NSMutableArray new];
  		VDTDaemonList *catalog = [VDTDaemonList sharedInstance];
@@ -218,7 +231,7 @@ index 56c5c6d..7d5b269 100644
  		{
  			if (catalog.failed) {
  				PSSpecifier *status = [PSSpecifier emptyGroupSpecifier];
-@@ -116,7 +132,6 @@
+@@ -116,7 +135,6 @@
  		else
  		{
  			_showsAllDaemons = YES;
@@ -226,7 +239,17 @@ index 56c5c6d..7d5b269 100644
  			for (VDTDaemonInfo *info in daemonList)
  			{
  				NSString *name = [info displayName];
-@@ -160,7 +175,7 @@
+@@ -126,6 +144,9 @@
+ 					detail:[VDTProcessConfiguration class] cell:PSLinkListCell edit:nil];
+ 				[specifier setProperty:@(VDTConfigTypeDaemon) forKey:@"configurationType"];
+ 				[specifier setProperty:@YES forKey:@"enabled"];
++				// Same grey gear tile as the root page's Daemons row; daemons
++				// have no app icon, so every list row keeps an icon.
++				[specifier setProperty:VDTIconTile(@"gearshape.2.fill", UIColor.systemGrayColor) forKey:@"iconImage"];
+ 				// Keep the original basename identity, including Apple daemons.
+ 				[specifier setProperty:[info displayName] forKey:@"daemonName"];
+ 				[specifier setProperty:info forKey:@"daemonInfo"];
+@@ -160,7 +181,7 @@
  - (id)previewStringForSpecifier:(PSSpecifier*)specifier
  {
  	return VDTListConfigurationEnabled([specifier propertyForKey:@"daemonName"], VDTConfigTypeDaemon, nil)
@@ -235,7 +258,7 @@ index 56c5c6d..7d5b269 100644
  }
  
  - (void)reloadValueOfSelectedSpecifier
-@@ -177,6 +192,7 @@
+@@ -177,6 +198,7 @@
  		dispatch_async(dispatch_get_main_queue(), ^{ [self daemonListDidUpdate:list]; });
  		return;
  	}
@@ -244,10 +267,10 @@ index 56c5c6d..7d5b269 100644
  }
  
 diff --git a/vedetteprefs/Resources/en.lproj/Localizable.strings b/vedetteprefs/Resources/en.lproj/Localizable.strings
-index 1b9067c..2eed1d6 100644
+index 1b9067c..c2cc6ce 100644
 --- a/vedetteprefs/Resources/en.lproj/Localizable.strings
 +++ b/vedetteprefs/Resources/en.lproj/Localizable.strings
-@@ -329,3 +329,55 @@
+@@ -329,3 +329,63 @@
  "Import" = "Import";
  "Import failed. The current rules were not changed." = "Import failed. The current rules were not changed.";
  "Rules imported." = "Rules imported.";
@@ -301,10 +324,18 @@ index 1b9067c..2eed1d6 100644
 +"Version %@" = "Version %@";
 +"Without its own CPU settings, this extension follows its app." = "Without its own CPU settings, this extension follows its app.";
 +"Without its own nice settings, this extension follows its app." = "Without its own nice settings, this extension follows its app.";
++"Without its own memory settings, this extension follows its app." = "Without its own memory settings, this extension follows its app.";
++"Without its own reclaim priority settings, this extension follows its app." = "Without its own reclaim priority settings, this extension follows its app.";
++"Independent CPU rule" = "Independent CPU rule";
++"CPU follows containing app" = "CPU follows containing app";
++"Independent memory rule" = "Independent memory rule";
++"Memory follows containing app" = "Memory follows containing app";
++"Independent reclaim priority rule" = "Independent reclaim priority rule";
++"Reclaim priority follows containing app" = "Reclaim priority follows containing app";
 +"Your current rules are kept as a backup." = "Your current rules are kept as a backup.";
 +"sec" = "sec";
 diff --git a/vedetteprefs/Resources/zh-Hans.lproj/Localizable.strings b/vedetteprefs/Resources/zh-Hans.lproj/Localizable.strings
-index d72f56d..5fb2810 100644
+index d72f56d..6ca2d0d 100644
 --- a/vedetteprefs/Resources/zh-Hans.lproj/Localizable.strings
 +++ b/vedetteprefs/Resources/zh-Hans.lproj/Localizable.strings
 @@ -62,7 +62,7 @@
@@ -344,7 +375,7 @@ index d72f56d..5fb2810 100644
  "Last check: %@" = "上次检查：%@";
  "Last read back: %@" = "上次读回：%@";
  "Bounded retry pending" = "等待有限重试";
-@@ -329,3 +329,55 @@
+@@ -329,3 +329,63 @@
  "Import" = "导入";
  "Import failed. The current rules were not changed." = "导入失败，当前规则未改动。";
  "Rules imported." = "规则已导入。";
@@ -398,6 +429,14 @@ index d72f56d..5fb2810 100644
 +"Version %@" = "版本 %@";
 +"Without its own CPU settings, this extension follows its app." = "未单独设置 CPU 时，此扩展跟随所属 App。";
 +"Without its own nice settings, this extension follows its app." = "未单独设置 nice 时，此扩展跟随所属 App。";
++"Without its own memory settings, this extension follows its app." = "未单独设置内存时，此扩展跟随所属 App。";
++"Without its own reclaim priority settings, this extension follows its app." = "未单独设置回收优先级时，此扩展跟随所属 App。";
++"Independent CPU rule" = "独立 CPU 规则";
++"CPU follows containing app" = "CPU 跟随所属 App";
++"Independent memory rule" = "独立内存规则";
++"Memory follows containing app" = "内存跟随所属 App";
++"Independent reclaim priority rule" = "独立回收优先级规则";
++"Reclaim priority follows containing app" = "回收优先级跟随所属 App";
 +"Your current rules are kept as a backup." = "当前规则会保留为备份。";
 +"sec" = "秒";
 diff --git a/vedetteprefs/VDTAboutListController.m b/vedetteprefs/VDTAboutListController.m
@@ -533,10 +572,18 @@ index 30f1146..b66c7e7 100644
  }
  @end
 diff --git a/vedetteprefs/VDTApplicationListSubcontrollerController.m b/vedetteprefs/VDTApplicationListSubcontrollerController.m
-index ca581cb..a062cc1 100644
+index ca581cb..cc2a838 100644
 --- a/vedetteprefs/VDTApplicationListSubcontrollerController.m
 +++ b/vedetteprefs/VDTApplicationListSubcontrollerController.m
-@@ -86,6 +86,6 @@ static NSString *VDTApplicationListPrefsToken(void) {
+@@ -30,6 +30,7 @@ static NSString *VDTApplicationListPrefsToken(void) {
+     self.title = VDTLoc(self.class, @"Applications");
+     self.definesPresentationContext = YES;
+     self.view.tintColor = VDTAccentColor();
++    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
+     VDTStyleTable(self.table);
+     _searchController.searchBar.placeholder = VDTLoc(self.class, @"Search");
+ }
+@@ -86,6 +87,6 @@ static NSString *VDTApplicationListPrefsToken(void) {
  
  - (NSString *)previewStringForApplicationWithIdentifier:(NSString *)applicationID {
      return VDTListConfigurationEnabled(applicationID, VDTConfigTypeApp, nil)
@@ -558,7 +605,7 @@ index 62183cc..984d2fe 100644
          NSMutableArray *results = [NSMutableArray array];
          for (NSUInteger index = 0; index < 3; index++) {
 diff --git a/vedetteprefs/VDTExtensionListController.m b/vedetteprefs/VDTExtensionListController.m
-index a438dc3..51645f4 100644
+index a438dc3..a06e522 100644
 --- a/vedetteprefs/VDTExtensionListController.m
 +++ b/vedetteprefs/VDTExtensionListController.m
 @@ -7,11 +7,29 @@
@@ -591,7 +638,7 @@ index a438dc3..51645f4 100644
  @end
  
  @implementation VDTExtensionListController
-@@ -20,9 +38,10 @@
+@@ -20,12 +38,14 @@
  - (void)viewDidLoad {
      [super viewDidLoad];
      [[VDTExtensionCatalog sharedInstance] addObserver:self];
@@ -605,7 +652,11 @@ index a438dc3..51645f4 100644
      self.title = VDTLoc(self.class, @"App extensions");
      self.definesPresentationContext = YES;
      self.view.tintColor = VDTAccentColor();
-@@ -58,6 +77,12 @@
++    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
+     VDTStyleTable(self.table);
+     self.extensionSearch = [[UISearchController alloc] initWithSearchResultsController:nil];
+     self.extensionSearch.obscuresBackgroundDuringPresentation = NO;
+@@ -58,6 +78,12 @@
      [super viewWillDisappear:animated];
  }
  
@@ -618,7 +669,7 @@ index a438dc3..51645f4 100644
  - (void)reloadSpecifiers {
      self.catalogNeedsReload = YES;
      if (!self.catalogVisible) return;
-@@ -66,11 +91,48 @@
+@@ -66,11 +92,48 @@
  }
  
  - (void)extensionCatalogDidUpdate:(VDTExtensionCatalog *)catalog {
@@ -668,7 +719,27 @@ index a438dc3..51645f4 100644
  - (void)refreshExtensionRecords {
      [[VDTExtensionCatalog sharedInstance] refresh];
  }
-@@ -87,6 +149,7 @@
+@@ -80,13 +143,23 @@
+         NSMutableArray *rows = [NSMutableArray new];
+         VDTExtensionCatalog *catalog = [VDTExtensionCatalog sharedInstance];
+         if (!catalog.loaded) {
+-            PSSpecifier *status = [PSSpecifier emptyGroupSpecifier];
+-            [status setProperty:VDTLoc(self.class, catalog.failed ? @"Unable to load App extensions." : @"Loading…") forKey:@"footerText"];
+-            [rows addObject:status];
+-            if (catalog.failed) [rows addObject:[self catalogRetrySpecifier]];
++            // Same loading shape as the daemon list: a spinner row while
++            // loading, a footer plus Retry once it has failed.
++            if (catalog.failed) {
++                PSSpecifier *status = [PSSpecifier emptyGroupSpecifier];
++                [status setProperty:VDTLoc(self.class, @"Unable to load App extensions.") forKey:@"footerText"];
++                [rows addObject:status];
++                [rows addObject:[self catalogRetrySpecifier]];
++            } else {
++                PSSpecifier *loading = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Loading…")
++                    target:self set:nil get:nil detail:nil
++                    cell:[PSTableCell cellTypeFromString:@"PSSpinnerCell"] edit:nil];
++                [rows addObject:loading];
++            }
              _specifiers = rows;
              return _specifiers;
          }
@@ -676,7 +747,7 @@ index a438dc3..51645f4 100644
          for (NSDictionary *record in catalog.records) {
              PSSpecifier *row = [PSSpecifier preferenceSpecifierNamed:record[@"displayName"]
                  target:self set:nil get:@selector(previewStringForSpecifier:)
-@@ -96,9 +159,13 @@
+@@ -96,9 +169,13 @@
              [row setProperty:record[@"containingAppIdentifier"] forKey:@"containingAppIdentifier"];
              [row setProperty:record forKey:@"vdtExtensionMetadata"];
              [row setProperty:@(VDTConfigTypeExtension) forKey:@"configurationType"];
@@ -928,7 +999,7 @@ index f1cae50..b8d4ecd 100644
          }
          [result addObject:rows[order[index]]];
 diff --git a/vedetteprefs/VDTNicePreferences.m b/vedetteprefs/VDTNicePreferences.m
-index a52175d..d8fc8ef 100644
+index a52175d..c9a5f8f 100644
 --- a/vedetteprefs/VDTNicePreferences.m
 +++ b/vedetteprefs/VDTNicePreferences.m
 @@ -114,7 +114,7 @@ id VDTNicePreferenceValueWithPrefs(NSString *identifier, VDTConfigType type, NSS
@@ -940,7 +1011,7 @@ index a52175d..d8fc8ef 100644
          [niceGroup setProperty:footer forKey:@"footerText"];
          [_specifiers addObject:niceGroup];
  
-@@ -144,11 +144,14 @@ id VDTNicePreferenceValueWithPrefs(NSString *identifier, VDTConfigType type, NSS
+@@ -144,15 +144,21 @@ id VDTNicePreferenceValueWithPrefs(NSString *identifier, VDTConfigType type, NSS
          [value setProperty:VEDETTE_IDENTIFIER forKey:@"defaults"];
          _valueSpecifier = value;
          [_specifiers addObject:value];
@@ -956,7 +1027,14 @@ index a52175d..d8fc8ef 100644
              [_specifiers addObject:_inheritanceSpecifier];
              _followSpecifier = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Follow containing app nice")
                  target:self set:nil get:nil detail:nil cell:PSButtonCell edit:nil];
-@@ -176,8 +179,8 @@ id VDTNicePreferenceValueWithPrefs(NSString *identifier, VDTConfigType type, NSS
+             [_followSpecifier setButtonAction:@selector(confirmFollowContainingAppNice)];
++            // Removes a saved override, like the other follow buttons and
++            // Reset: destructive red, rendered by the owner controller.
++            [_followSpecifier setProperty:@YES forKey:@"vdtDestructive"];
+             [_specifiers addObject:_followSpecifier];
+             [self updateInheritancePresentation];
+         }
+@@ -176,8 +182,8 @@ id VDTNicePreferenceValueWithPrefs(NSString *identifier, VDTConfigType type, NSS
  
  - (void)confirmFollowContainingAppNice {
      if (self.configurationType != VDTConfigTypeExtension) return;
@@ -989,7 +1067,7 @@ index 363a1d0..108c9ab 100644
 +- (void)vdtSyncDisclosureForToggle:(PSSpecifier *)toggle;
  @end
 diff --git a/vedetteprefs/VDTProcessConfiguration.m b/vedetteprefs/VDTProcessConfiguration.m
-index 3b9580e..1f81f12 100644
+index 3b9580e..e3b5462 100644
 --- a/vedetteprefs/VDTProcessConfiguration.m
 +++ b/vedetteprefs/VDTProcessConfiguration.m
 @@ -77,19 +77,95 @@ static NSNumber *VDTResourceRuleInput(id value, id key, id section) {
@@ -1089,7 +1167,7 @@ index 3b9580e..1f81f12 100644
  }
  
  - (UITableViewStyle)tableViewStyle { return UITableViewStyleInsetGrouped; }
-@@ -109,13 +185,70 @@ static NSNumber *VDTResourceRuleInput(id value, id key, id section) {
+@@ -109,13 +185,74 @@ static NSNumber *VDTResourceRuleInput(id value, id key, id section) {
      }
  }
  
@@ -1107,6 +1185,10 @@ index 3b9580e..1f81f12 100644
      UITableViewCell *cell = [super tableView:tableView cellForRowAtIndexPath:indexPath];
      VDTStyleCell(cell);
 +    PSSpecifier *specifier = [self specifierAtIndexPath:indexPath];
++    // Destructive rows (follow-app buttons remove a saved override) render
++    // red, like Reset on the root page.
++    if ([[specifier propertyForKey:@"vdtDestructive"] boolValue])
++        cell.textLabel.textColor = UIColor.systemRedColor;
 +    if (specifier.cellType == PSEditTextCell) {
 +        // Values sit on the right like Settings, followed by their unit.
 +        UITextField *field = VDTFindTextField(cell.contentView);
@@ -1160,7 +1242,7 @@ index 3b9580e..1f81f12 100644
  
  -(void)presentConsentPromptForProcess:(NSString *)process block:(void (^)())understoodBlock{
      UIAlertController *alert = [UIAlertController alertControllerWithTitle:VDTLoc(self.class, @"Essential process") message:[NSString stringWithFormat:VDTLoc(self.class, @"%@ is one of the essential processes for iOS to function properly, if it were to be throttled or terminated, your system might crash. Proceed?"), process] preferredStyle:UIAlertControllerStyleAlert];
-@@ -179,10 +312,21 @@ static NSNumber *VDTResourceRuleInput(id value, id key, id section) {
+@@ -179,10 +316,21 @@ static NSNumber *VDTResourceRuleInput(id value, id key, id section) {
          
          NSString *validIdentifier = [self validIdentifier];
          BOOL isPreferencesApp = [validIdentifier isEqualToString:@"com.apple.Preferences"];
@@ -1183,7 +1265,7 @@ index 3b9580e..1f81f12 100644
          [rootSpecifiers addObject:monitorEnabledGroupSpec];
          [rootSpecifiers addObject:VDTHeaderSpecifier(self.specifier.name ?: validIdentifier,
              validIdentifier, [self configurationType] == VDTConfigTypeExtension ? @"puzzlepiece.extension" :
-@@ -197,11 +341,10 @@ static NSNumber *VDTResourceRuleInput(id value, id key, id section) {
+@@ -197,11 +345,10 @@ static NSNumber *VDTResourceRuleInput(id value, id key, id section) {
          [monitorEnabledSpec setProperty:PREFS_CHANGED_NN forKey:@"PostNotification"];
          _enabledSpecifier = monitorEnabledSpec;
          [rootSpecifiers addObject:monitorEnabledSpec];
@@ -1197,7 +1279,7 @@ index 3b9580e..1f81f12 100644
          [rootSpecifiers addObject:violationPolicyGroupSpec];
  
          PSSpecifier *violationPolicySelectionSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Action") target:self set:@selector(setProcessConfigValue:specifier:) get:@selector(readProcessConfigValue:) detail:[VDTActionListController class] cell:PSLinkListCell edit:nil];
-@@ -214,30 +357,34 @@ static NSNumber *VDTResourceRuleInput(id value, id key, id section) {
+@@ -214,30 +361,34 @@ static NSNumber *VDTResourceRuleInput(id value, id key, id section) {
          
          //CPU Usage Percentage
          PSSpecifier *maxCPUUsageGroupSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Limits") target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
@@ -1237,16 +1319,25 @@ index 3b9580e..1f81f12 100644
  
          // Keep the nice controls independent from the legacy CPU rule editor.
          if ([self configurationType] == VDTConfigTypeApp || [self configurationType] == VDTConfigTypeDaemon ||
-@@ -247,7 +394,7 @@ static NSNumber *VDTResourceRuleInput(id value, id key, id section) {
+@@ -245,19 +396,41 @@ static NSNumber *VDTResourceRuleInput(id value, id key, id section) {
+             [rootSpecifiers addObjectsFromArray:[[self vdtNicePreferences] specifiers]];
+         }
          if ([self configurationType] == VDTConfigTypeExtension) {
-             PSSpecifier *inheritanceGroup = [PSSpecifier emptyGroupSpecifier];
+-            PSSpecifier *inheritanceGroup = [PSSpecifier emptyGroupSpecifier];
++            // Same shape as the nice and resource follow sections: the group
++            // name states the current state, the footer explains following.
++            BOOL cpuOwn = VDTHasProcessConfig(validIdentifier, VDTConfigTypeExtension, nil);
++            PSSpecifier *inheritanceGroup = [PSSpecifier preferenceSpecifierNamed:
++                VDTLoc(self.class, cpuOwn ? @"Independent CPU rule" : @"CPU follows containing app")
++                target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
              [inheritanceGroup setProperty:VDTLoc(self.class,
 -                @"Without its own CPU fields, this extension follows its app's CPU rule. Saving CPU settings creates a CPU override; a disabled CPU override removes Vedette CPU limits. Nice and resource rules stay independent.") forKey:@"footerText"];
 +                @"Without its own CPU settings, this extension follows its app.") forKey:@"footerText"];
              [rootSpecifiers addObject:inheritanceGroup];
              PSSpecifier *inheritance = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Follow containing app CPU")
                  target:self set:nil get:nil detail:nil cell:PSButtonCell edit:nil];
-@@ -255,9 +402,25 @@ static NSNumber *VDTResourceRuleInput(id value, id key, id section) {
+             [inheritance setButtonAction:@selector(confirmFollowContainingApp)];
++            [inheritance setProperty:@YES forKey:@"vdtDestructive"];
              [rootSpecifiers addObject:inheritance];
          }
  
@@ -1273,7 +1364,7 @@ index 3b9580e..1f81f12 100644
          [rootSpecifiers addObject:memoryGroupSpec];
  
          PSSpecifier *memoryEnabledSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Enable memory rule") target:self set:@selector(setResourceRuleValue:specifier:) get:@selector(readResourceRuleValue:) detail:nil cell:PSSwitchCell edit:nil];
-@@ -267,27 +430,30 @@ static NSNumber *VDTResourceRuleInput(id value, id key, id section) {
+@@ -267,27 +440,30 @@ static NSNumber *VDTResourceRuleInput(id value, id key, id section) {
          [memoryEnabledSpec setProperty:@"memoryRules" forKey:@"vdtRuleSection"];
          [rootSpecifiers addObject:memoryEnabledSpec];
  
@@ -1309,19 +1400,38 @@ index 3b9580e..1f81f12 100644
          [rootSpecifiers addObject:jetsamGroupSpec];
  
          PSSpecifier *jetsamEnabledSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Enable reclaim priority rule") target:self set:@selector(setResourceRuleValue:specifier:) get:@selector(readResourceRuleValue:) detail:nil cell:PSSwitchCell edit:nil];
-@@ -305,8 +471,10 @@ static NSNumber *VDTResourceRuleInput(id value, id key, id section) {
+@@ -305,23 +481,65 @@ static NSNumber *VDTResourceRuleInput(id value, id key, id section) {
          [jetsamBandSpec setProperty:@"jetsamRules" forKey:@"vdtRuleSection"];
          [jetsamBandSpec setProperty:VDTLoc(self.class, @"Priority band") forKey:@"label"];
          [rootSpecifiers addObject:jetsamBandSpec];
 +        [jetsamEnabledSpec setProperty:@[jetsamBandSpec] forKey:@"vdtDisclosureRows"];
  
          if ([self configurationType] == VDTConfigTypeExtension) {
-+            [rootSpecifiers addObject:[PSSpecifier emptyGroupSpecifier]];
++            // Same shape as the CPU and nice follow sections: the group name
++            // states the current state, the footer explains following.
++            BOOL memoryOwn = VDTHasProcessResourceRule([self validIdentifier], VDTConfigTypeExtension, @"memoryRules", nil);
++            PSSpecifier *memoryGroup = [PSSpecifier preferenceSpecifierNamed:
++                VDTLoc(self.class, memoryOwn ? @"Independent memory rule" : @"Memory follows containing app")
++                target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
++            [memoryGroup setProperty:VDTLoc(self.class,
++                @"Without its own memory settings, this extension follows its app.") forKey:@"footerText"];
++            [rootSpecifiers addObject:memoryGroup];
              PSSpecifier *memoryFollow = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Follow containing app memory")
                  target:self set:nil get:nil detail:nil cell:PSButtonCell edit:nil];
              [memoryFollow setButtonAction:@selector(vdtFollowMemoryApp)];
-@@ -316,12 +484,35 @@ static NSNumber *VDTResourceRuleInput(id value, id key, id section) {
++            [memoryFollow setProperty:@YES forKey:@"vdtDestructive"];
+             [rootSpecifiers addObject:memoryFollow];
++            BOOL jetsamOwn = VDTHasProcessResourceRule([self validIdentifier], VDTConfigTypeExtension, @"jetsamRules", nil);
++            PSSpecifier *jetsamGroup = [PSSpecifier preferenceSpecifierNamed:
++                VDTLoc(self.class, jetsamOwn ? @"Independent reclaim priority rule" : @"Reclaim priority follows containing app")
++                target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
++            [jetsamGroup setProperty:VDTLoc(self.class,
++                @"Without its own reclaim priority settings, this extension follows its app.") forKey:@"footerText"];
++            [rootSpecifiers addObject:jetsamGroup];
+             PSSpecifier *priorityFollow = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Follow containing app reclaim priority")
+                 target:self set:nil get:nil detail:nil cell:PSButtonCell edit:nil];
              [priorityFollow setButtonAction:@selector(vdtFollowJetsamApp)];
++            [priorityFollow setProperty:@YES forKey:@"vdtDestructive"];
              [rootSpecifiers addObject:priorityFollow];
          }
 -        [rootSpecifiers addObjectsFromArray:[self vdtCheckResultSpecifiers]];
@@ -1360,7 +1470,7 @@ index 3b9580e..1f81f12 100644
  }
  
  - (void)vdtFollowMemoryApp { [self vdtFollowResourceSection:@"memoryRules"]; }
-@@ -329,7 +520,9 @@ static NSNumber *VDTResourceRuleInput(id value, id key, id section) {
+@@ -329,7 +547,9 @@ static NSNumber *VDTResourceRuleInput(id value, id key, id section) {
  - (void)vdtFollowResourceSection:(NSString *)section {
      if ([self configurationType] != VDTConfigTypeExtension || ![@[@"memoryRules", @"jetsamRules"] containsObject:section]) return;
      NSString *title = [section isEqual:@"memoryRules"] ? @"Follow containing app memory" : @"Follow containing app reclaim priority";
@@ -1371,7 +1481,7 @@ index 3b9580e..1f81f12 100644
          message:VDTLoc(self.class, @"Remove only this resource override? CPU, nice and the other resource are unchanged.")
          preferredStyle:UIAlertControllerStyleAlert];
      [alert addAction:[UIAlertAction actionWithTitle:VDTLoc(self.class, @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
-@@ -347,8 +540,8 @@ static NSNumber *VDTResourceRuleInput(id value, id key, id section) {
+@@ -347,8 +567,8 @@ static NSNumber *VDTResourceRuleInput(id value, id key, id section) {
  
  - (void)confirmFollowContainingApp {
      if ([self configurationType] != VDTConfigTypeExtension) return;
@@ -1382,7 +1492,7 @@ index 3b9580e..1f81f12 100644
          preferredStyle:UIAlertControllerStyleAlert];
      [alert addAction:[UIAlertAction actionWithTitle:VDTLoc(self.class, @"Cancel")
          style:UIAlertActionStyleCancel handler:nil]];
-@@ -384,7 +577,10 @@ static NSNumber *VDTResourceRuleInput(id value, id key, id section) {
+@@ -384,7 +604,10 @@ static NSNumber *VDTResourceRuleInput(id value, id key, id section) {
      // Every list rebuilds from a fresh saved snapshot; do not reuse a selected
      // index path after a switch moves the row between enabled/other groups.
      id parent = [self valueForKey:@"_parentController"];
@@ -1394,7 +1504,7 @@ index 3b9580e..1f81f12 100644
          [(PSListController *)parent reloadSpecifiers];
  }
  
-@@ -420,11 +616,39 @@ static NSNumber *VDTResourceRuleInput(id value, id key, id section) {
+@@ -420,11 +643,39 @@ static NSNumber *VDTResourceRuleInput(id value, id key, id section) {
      return valueForProcessResourceRuleKey([self validIdentifier], key, [specifier propertyForKey:@"default"], [self configurationType], section);
  }
  

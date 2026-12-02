@@ -30,6 +30,7 @@ static NSString *VDTApplicationListPrefsToken(void) {
     self.title = VDTLoc(self.class, @"Applications");
     self.definesPresentationContext = YES;
     self.view.tintColor = VDTAccentColor();
+    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
     VDTStyleTable(self.table);
     _searchController.searchBar.placeholder = VDTLoc(self.class, @"Search");
 }

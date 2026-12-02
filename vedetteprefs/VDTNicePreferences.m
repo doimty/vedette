@@ -156,6 +156,9 @@ id VDTNicePreferenceValueWithPrefs(NSString *identifier, VDTConfigType type, NSS
             _followSpecifier = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Follow containing app nice")
                 target:self set:nil get:nil detail:nil cell:PSButtonCell edit:nil];
             [_followSpecifier setButtonAction:@selector(confirmFollowContainingAppNice)];
+            // Removes a saved override, like the other follow buttons and
+            // Reset: destructive red, rendered by the owner controller.
+            [_followSpecifier setProperty:@YES forKey:@"vdtDestructive"];
             [_specifiers addObject:_followSpecifier];
             [self updateInheritancePresentation];
         }

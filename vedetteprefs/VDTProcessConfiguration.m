@@ -199,6 +199,10 @@ static UITextField *VDTFindTextField(UIView *view) {
     UITableViewCell *cell = [super tableView:tableView cellForRowAtIndexPath:indexPath];
     VDTStyleCell(cell);
     PSSpecifier *specifier = [self specifierAtIndexPath:indexPath];
+    // Destructive rows (follow-app buttons remove a saved override) render
+    // red, like Reset on the root page.
+    if ([[specifier propertyForKey:@"vdtDestructive"] boolValue])
+        cell.textLabel.textColor = UIColor.systemRedColor;
     if (specifier.cellType == PSEditTextCell) {
         // Values sit on the right like Settings, followed by their unit.
         UITextField *field = VDTFindTextField(cell.contentView);
@@ -392,13 +396,19 @@ static UITextField *VDTFindTextField(UIView *view) {
             [rootSpecifiers addObjectsFromArray:[[self vdtNicePreferences] specifiers]];
         }
         if ([self configurationType] == VDTConfigTypeExtension) {
-            PSSpecifier *inheritanceGroup = [PSSpecifier emptyGroupSpecifier];
+            // Same shape as the nice and resource follow sections: the group
+            // name states the current state, the footer explains following.
+            BOOL cpuOwn = VDTHasProcessConfig(validIdentifier, VDTConfigTypeExtension, nil);
+            PSSpecifier *inheritanceGroup = [PSSpecifier preferenceSpecifierNamed:
+                VDTLoc(self.class, cpuOwn ? @"Independent CPU rule" : @"CPU follows containing app")
+                target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
             [inheritanceGroup setProperty:VDTLoc(self.class,
                 @"Without its own CPU settings, this extension follows its app.") forKey:@"footerText"];
             [rootSpecifiers addObject:inheritanceGroup];
             PSSpecifier *inheritance = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Follow containing app CPU")
                 target:self set:nil get:nil detail:nil cell:PSButtonCell edit:nil];
             [inheritance setButtonAction:@selector(confirmFollowContainingApp)];
+            [inheritance setProperty:@YES forKey:@"vdtDestructive"];
             [rootSpecifiers addObject:inheritance];
         }
 
@@ -474,14 +484,31 @@ static UITextField *VDTFindTextField(UIView *view) {
         [jetsamEnabledSpec setProperty:@[jetsamBandSpec] forKey:@"vdtDisclosureRows"];
 
         if ([self configurationType] == VDTConfigTypeExtension) {
-            [rootSpecifiers addObject:[PSSpecifier emptyGroupSpecifier]];
+            // Same shape as the CPU and nice follow sections: the group name
+            // states the current state, the footer explains following.
+            BOOL memoryOwn = VDTHasProcessResourceRule([self validIdentifier], VDTConfigTypeExtension, @"memoryRules", nil);
+            PSSpecifier *memoryGroup = [PSSpecifier preferenceSpecifierNamed:
+                VDTLoc(self.class, memoryOwn ? @"Independent memory rule" : @"Memory follows containing app")
+                target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
+            [memoryGroup setProperty:VDTLoc(self.class,
+                @"Without its own memory settings, this extension follows its app.") forKey:@"footerText"];
+            [rootSpecifiers addObject:memoryGroup];
             PSSpecifier *memoryFollow = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Follow containing app memory")
                 target:self set:nil get:nil detail:nil cell:PSButtonCell edit:nil];
             [memoryFollow setButtonAction:@selector(vdtFollowMemoryApp)];
+            [memoryFollow setProperty:@YES forKey:@"vdtDestructive"];
             [rootSpecifiers addObject:memoryFollow];
+            BOOL jetsamOwn = VDTHasProcessResourceRule([self validIdentifier], VDTConfigTypeExtension, @"jetsamRules", nil);
+            PSSpecifier *jetsamGroup = [PSSpecifier preferenceSpecifierNamed:
+                VDTLoc(self.class, jetsamOwn ? @"Independent reclaim priority rule" : @"Reclaim priority follows containing app")
+                target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
+            [jetsamGroup setProperty:VDTLoc(self.class,
+                @"Without its own reclaim priority settings, this extension follows its app.") forKey:@"footerText"];
+            [rootSpecifiers addObject:jetsamGroup];
             PSSpecifier *priorityFollow = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Follow containing app reclaim priority")
                 target:self set:nil get:nil detail:nil cell:PSButtonCell edit:nil];
             [priorityFollow setButtonAction:@selector(vdtFollowJetsamApp)];
+            [priorityFollow setProperty:@YES forKey:@"vdtDestructive"];
             [rootSpecifiers addObject:priorityFollow];
         }
         return rootSpecifiers;

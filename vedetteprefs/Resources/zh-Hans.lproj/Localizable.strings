@@ -379,5 +379,13 @@
 "Version %@" = "版本 %@";
 "Without its own CPU settings, this extension follows its app." = "未单独设置 CPU 时，此扩展跟随所属 App。";
 "Without its own nice settings, this extension follows its app." = "未单独设置 nice 时，此扩展跟随所属 App。";
+"Without its own memory settings, this extension follows its app." = "未单独设置内存时，此扩展跟随所属 App。";
+"Without its own reclaim priority settings, this extension follows its app." = "未单独设置回收优先级时，此扩展跟随所属 App。";
+"Independent CPU rule" = "独立 CPU 规则";
+"CPU follows containing app" = "CPU 跟随所属 App";
+"Independent memory rule" = "独立内存规则";
+"Memory follows containing app" = "内存跟随所属 App";
+"Independent reclaim priority rule" = "独立回收优先级规则";
+"Reclaim priority follows containing app" = "回收优先级跟随所属 App";
 "Your current rules are kept as a backup." = "当前规则会保留为备份。";
 "sec" = "秒";

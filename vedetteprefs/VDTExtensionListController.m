@@ -45,6 +45,7 @@ static UIImage *VDTExtensionPlaceholderIcon(void) {
     self.title = VDTLoc(self.class, @"App extensions");
     self.definesPresentationContext = YES;
     self.view.tintColor = VDTAccentColor();
+    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
     VDTStyleTable(self.table);
     self.extensionSearch = [[UISearchController alloc] initWithSearchResultsController:nil];
     self.extensionSearch.obscuresBackgroundDuringPresentation = NO;
@@ -142,10 +143,19 @@ static UIImage *VDTExtensionPlaceholderIcon(void) {
         NSMutableArray *rows = [NSMutableArray new];
         VDTExtensionCatalog *catalog = [VDTExtensionCatalog sharedInstance];
         if (!catalog.loaded) {
-            PSSpecifier *status = [PSSpecifier emptyGroupSpecifier];
-            [status setProperty:VDTLoc(self.class, catalog.failed ? @"Unable to load App extensions." : @"Loading…") forKey:@"footerText"];
-            [rows addObject:status];
-            if (catalog.failed) [rows addObject:[self catalogRetrySpecifier]];
+            // Same loading shape as the daemon list: a spinner row while
+            // loading, a footer plus Retry once it has failed.
+            if (catalog.failed) {
+                PSSpecifier *status = [PSSpecifier emptyGroupSpecifier];
+                [status setProperty:VDTLoc(self.class, @"Unable to load App extensions.") forKey:@"footerText"];
+                [rows addObject:status];
+                [rows addObject:[self catalogRetrySpecifier]];
+            } else {
+                PSSpecifier *loading = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Loading…")
+                    target:self set:nil get:nil detail:nil
+                    cell:[PSTableCell cellTypeFromString:@"PSSpinnerCell"] edit:nil];
+                [rows addObject:loading];
+            }
             _specifiers = rows;
             return _specifiers;
         }

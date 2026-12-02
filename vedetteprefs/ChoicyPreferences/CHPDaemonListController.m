@@ -25,6 +25,7 @@
 #import "../VDTProcessConfiguration.h"
 #import "../VDTListPresentation.h"
 #import "../VDTLocalization.h"
+#import "../VDTStyle.h"
 
 @interface PSListController()
 - (id)controllerForSpecifier:(PSSpecifier*)specifier;
@@ -35,7 +36,9 @@
 - (void)viewDidLoad
 {
 	[super viewDidLoad];
-	[self applySearchControllerHideWhileScrolling:NO];
+	// Same as the Applications and App extensions lists: the search bar
+	// hides while scrolling.
+	[self applySearchControllerHideWhileScrolling:YES];
 	[[VDTDaemonList sharedInstance] addObserver:self];
 	// Pull to refresh forces a full rescan; opening uses the cached list.
 	UIRefreshControl *refresh = [UIRefreshControl new];
@@ -141,6 +144,9 @@
 					detail:[VDTProcessConfiguration class] cell:PSLinkListCell edit:nil];
 				[specifier setProperty:@(VDTConfigTypeDaemon) forKey:@"configurationType"];
 				[specifier setProperty:@YES forKey:@"enabled"];
+				// Same grey gear tile as the root page's Daemons row; daemons
+				// have no app icon, so every list row keeps an icon.
+				[specifier setProperty:VDTIconTile(@"gearshape.2.fill", UIColor.systemGrayColor) forKey:@"iconImage"];
 				// Keep the original basename identity, including Apple daemons.
 				[specifier setProperty:[info displayName] forKey:@"daemonName"];
 				[specifier setProperty:info forKey:@"daemonInfo"];

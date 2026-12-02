@@ -1,7 +1,15 @@
 #import "VDTActionListController.h"
 #import "VDTProcessConfiguration.h"
+#import "VDTStyle.h"
 
 @implementation VDTActionListController
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.tintColor = VDTAccentColor();
+    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
+    VDTStyleTable(self.table);
+}
 
 - (VDTProcessConfiguration *)ownerConfiguration {
     PSViewController *parent = self.parentController;

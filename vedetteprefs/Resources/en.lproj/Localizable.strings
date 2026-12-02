@@ -379,5 +379,13 @@
 "Version %@" = "Version %@";
 "Without its own CPU settings, this extension follows its app." = "Without its own CPU settings, this extension follows its app.";
 "Without its own nice settings, this extension follows its app." = "Without its own nice settings, this extension follows its app.";
+"Without its own memory settings, this extension follows its app." = "Without its own memory settings, this extension follows its app.";
+"Without its own reclaim priority settings, this extension follows its app." = "Without its own reclaim priority settings, this extension follows its app.";
+"Independent CPU rule" = "Independent CPU rule";
+"CPU follows containing app" = "CPU follows containing app";
+"Independent memory rule" = "Independent memory rule";
+"Memory follows containing app" = "Memory follows containing app";
+"Independent reclaim priority rule" = "Independent reclaim priority rule";
+"Reclaim priority follows containing app" = "Reclaim priority follows containing app";
 "Your current rules are kept as a backup." = "Your current rules are kept as a backup.";
 "sec" = "sec";
