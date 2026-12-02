@@ -141,8 +141,8 @@ def ui_contract(sources):
     subtitle = function_source(sources['vedetteprefs/VDTListPresentation.m'], 'NSString *VDTListExtensionSubtitleKey')
     has(subtitle, 'VDTHasProcessConfig(identifier, VDTConfigTypeExtension, snapshot)',
         'VDTListConfigurationEnabled(identifier, VDTConfigTypeExtension, snapshot)',
-        '@"Follow containing app"', '@"Independent rule off"',
-        '@"CPU follows app; independent rules enabled"')
+        '@"Follows app"', '@"Independent · Off"', '@"Independent · On"',
+        '@"Follows app · On"', '@"Follows app · Off"')
     detail = sources[DETAIL]
     button = function_source(detail, '- (void)confirmFollowContainingApp')
     has(button, 'if ([self configurationType] != VDTConfigTypeExtension) return;', 'UIAlertActionStyleDestructive',
@@ -176,6 +176,18 @@ def localization_contract(path, source):
     # confirmation buttons. Keep the exception explicit; every other legacy
     # value remains frozen against the original baseline.
     reviewed = {'No': '否', 'Yes': '是'} if '/zh-Hans.lproj/' in path else {}
+    # UI polish: the search placeholder is a plain verb, units use full-width
+    # parentheses and Jetsam is called 回收优先级 in every visible string.
+    if '/zh-Hans.lproj/' in path:
+        reviewed.update({
+            'Search': '搜索',
+            'Active limit (MiB)': '活跃上限（MiB）',
+            'Inactive limit (MiB)': '非活跃上限（MiB）',
+            "Remove only this extension's CPU settings and follow its app? Nice, memory and Jetsam rules will be kept.":
+                '仅删除此扩展的 CPU 设置并恢复跟随所属 App？nice、内存和回收优先级规则将保留。',
+            "Remove only this extension's nice settings and follow its app? CPU, memory and Jetsam rules will be kept.":
+                '仅删除此扩展的 nice 设置并恢复跟随所属 App？CPU、内存和回收优先级规则将保留。',
+        })
     for key, value in old.items():
         assert now.get(key) == reviewed.get(key, value), 'legacy translation changed: ' + key
     assert 'App extensions' in now and 'Follow containing app' in now, 'extension labels missing'

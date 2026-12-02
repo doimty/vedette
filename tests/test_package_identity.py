@@ -4,8 +4,8 @@ from pathlib import Path
 import plistlib,subprocess,unittest
 from extension_projection import projected_bytes
 from formal_delta import FORMAL_VERSION
-from backup_delta import without_backup
-CANDIDATE_VERSION='1.1.14-9'
+from ui_polish_delta import without_newer_layers as without_backup  # UI polish, then backup
+CANDIDATE_VERSION='1.1.15-1'
 assert FORMAL_VERSION=='1.1.14-4'
 ROOT=Path(__file__).resolve().parents[1]
 BASE='4ac149755d093995ce2b14f7971d8299d4df41ce'
@@ -28,7 +28,7 @@ class OwnIdentifiers(unittest.TestCase):
         require_ids(parse((ROOT/'control').read_text()),plistlib.loads((ROOT/'vedetteprefs/Resources/Info.plist').read_bytes()))
     def test_old_identity_and_missing_replacement_rejected(self):
         info=plistlib.loads((ROOT/'vedetteprefs/Resources/Info.plist').read_bytes())
-        for version in ('1.1.14-5', '1.1.14-6'):
+        for version in ('1.1.14-5', '1.1.14-6', '1.1.14-9'):
             broken=parse((ROOT/'control').read_text());broken['Version']=version
             with self.subTest(version=version), self.assertRaises(AssertionError):require_ids(broken,info)
         old=parse(subprocess.check_output(['git','show',BASE+':control'],cwd=ROOT,text=True))

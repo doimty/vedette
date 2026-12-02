@@ -27,6 +27,7 @@
 	NSHashTable* _observers;
 	VDTListCatalogState _state;
 	NSArray* _daemonList;
+	BOOL _forceRescan;
 }
 @property(nonatomic,readonly) BOOL loaded;
 @property(nonatomic,readonly) BOOL loading;

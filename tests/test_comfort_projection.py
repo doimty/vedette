@@ -4,8 +4,7 @@ import importlib.util
 from pathlib import Path
 import subprocess
 import unittest
-from backup_delta import without_backup
-from backup_delta import without_backup
+from ui_polish_delta import without_newer_layers as without_backup  # UI polish, then backup
 from unittest import mock
 
 import comfort_delta
@@ -53,7 +52,8 @@ class ComfortProjection(unittest.TestCase):
         for path, hunks in regions.items():
             self.assertTrue(hunks, path)
             base = comfort_baseline(path)
-            actual = (ROOT / path).read_bytes()
+            # Newer reviewed layers (UI polish, backup) are subtracted first.
+            actual = without_backup(path, (ROOT / path).read_bytes())
             if path in VISUAL_PATHS:
                 actual = without_visual_rules(path, actual)
             for previous, current in hunks:
@@ -115,7 +115,7 @@ class ComfortProjection(unittest.TestCase):
 
     def test_in_hunk_byte_mutations_and_duplicates_never_normalize(self):
         for path, hunks in comfort_regions().items():
-            actual = (ROOT / path).read_bytes()
+            actual = without_backup(path, (ROOT / path).read_bytes())
             if path in VISUAL_PATHS:
                 actual = without_visual_rules(path, actual)
             for previous, current in hunks:

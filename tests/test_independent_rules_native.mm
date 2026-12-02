@@ -223,6 +223,8 @@ static VDTProcessConfiguration *owner_for(VDTConfigType type, NSString *identifi
     [owner.specifier setProperty:identifier forKey:@"daemonName"];
     [owner.specifier setProperty:identifier forKey:@"extensionIdentifier"];
     if (metadata) [owner.specifier setProperty:metadata forKey:@"vdtExtensionMetadata"];
+    // Host fixture: one flat page, no Advanced sub-page push or progressive disclosure.
+    [owner.specifier setProperty:@YES forKey:@"vdtFlatRulePage"];
     return owner;
 }
 
@@ -402,19 +404,19 @@ static void check_subtitles(void) {
     NSDictionary *resourceOnly = booleans(@[@[@"extensionConfigs", @[rec(VDTConfigTypeExtension, identifier, @{})]],
         @[@"memoryRules", @[rec(VDTConfigTypeExtension, identifier, @{@"enabled": CFBOOL(YES)})]]]);
     REQ("subtitle.resource-only", [VDTListExtensionSubtitleKey(identifier, resourceOnly)
-        isEqual:@"CPU follows app; independent rules enabled"]);
+        isEqual:@"Follows app · On"]);
     NSDictionary *cpuDisabledNice = one(VDTConfigTypeExtension, identifier,
         @{@"enabled": CFBOOL(NO), @"percentage": @80, VDT_NICE_ENABLED_KEY: CFBOOL(YES)});
     REQ("subtitle.cpu-disabled-nice", [VDTListExtensionSubtitleKey(identifier, cpuDisabledNice)
-        isEqual:@"Independent configurations enabled"]);
+        isEqual:@"Independent · On"]);
     REQ("subtitle.cpu-own", [VDTListExtensionSubtitleKey(identifier,
         one(VDTConfigTypeExtension, identifier, @{@"enabled": CFBOOL(YES)}))
-        isEqual:@"Independent configurations enabled"]);
+        isEqual:@"Independent · On"]);
     REQ("subtitle.none", [VDTListExtensionSubtitleKey(identifier, @{})
-        isEqual:@"Follow containing app"]);
+        isEqual:@"Follows app"]);
     REQ("subtitle.nice-value-only", [VDTListExtensionSubtitleKey(identifier,
         one(VDTConfigTypeExtension, identifier, @{VDT_NICE_VALUE_KEY: @5}))
-        isEqual:@"CPU follows app; independent rules off"]);
+        isEqual:@"Follows app · Off"]);
 }
 
 static void check_grouping(void) {

@@ -86,6 +86,15 @@ typedef NS_ENUM(NSInteger, UIAlertActionStyle) { UIAlertActionStyleDefault };
 - (id)readResourceRuleValue:(PSSpecifier *)specifier;
 @end
 
+// UI polish: rule-page helpers reached from the extracted -specifiers.
+// The fixture owner sets vdtFlatRulePage, so the Advanced link and the
+// disclosure pass are compiled but never executed here.
+@interface VDTProcessConfiguration (UIPolishSelectors)
+- (NSArray *)vdtResourceRuleSpecifiers;
+- (NSArray *)vdtAdvancedLinkSpecifiers;
+- (void)vdtHideDisabledParameterRows:(NSMutableArray *)specifiers;
+@end
+
 @interface VDTProcessConfiguration (CheckDisplaySentinel)
 - (NSArray *)vdtCheckResultSpecifiers;
 - (void)vdtRefreshCheckResults;

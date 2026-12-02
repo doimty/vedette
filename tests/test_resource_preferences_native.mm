@@ -154,6 +154,8 @@ static VDTProcessConfiguration *owner_for_type(VDTConfigType type, NSString *ide
     [owner.specifier setProperty:identifier forKey:@"applicationIdentifier"];
     [owner.specifier setProperty:identifier forKey:@"daemonName"];
     [owner.specifier setProperty:identifier forKey:@"extensionIdentifier"];
+    // Host fixture: one flat page, no Advanced sub-page push or progressive disclosure.
+    [owner.specifier setProperty:@YES forKey:@"vdtFlatRulePage"];
     owner.parentController = [PSListController new];
     return owner;
 }

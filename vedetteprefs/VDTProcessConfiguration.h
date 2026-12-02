@@ -16,6 +16,7 @@
     PSSpecifier *_enabledSpecifier;
     VDTNicePreferences *_nicePreferences;
     VDTCheckResultsPreferences *_checkResults;
+    PSSpecifier *_advancedLinkSpecifier;
 }
 - (void)setProcessConfigValue:(id)value specifier:(PSSpecifier *)specifier;
 - (id)readProcessConfigValue:(PSSpecifier *)specifier;
@@ -31,4 +32,8 @@
 - (void)vdtFollowJetsamApp;
 - (void)vdtFollowResourceSection:(NSString *)section;
 - (void)presentResourceRuleError:(NSString *)title message:(NSString *)message;
+- (NSArray *)vdtResourceRuleSpecifiers;
+- (NSArray *)vdtAdvancedLinkSpecifiers;
+- (void)vdtHideDisabledParameterRows:(NSMutableArray *)specifiers;
+- (void)vdtSyncDisclosureForToggle:(PSSpecifier *)toggle;
 @end

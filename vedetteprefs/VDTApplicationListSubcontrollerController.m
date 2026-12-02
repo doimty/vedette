@@ -30,6 +30,7 @@ static NSString *VDTApplicationListPrefsToken(void) {
     self.title = VDTLoc(self.class, @"Applications");
     self.definesPresentationContext = YES;
     self.view.tintColor = VDTAccentColor();
+    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
     VDTStyleTable(self.table);
     _searchController.searchBar.placeholder = VDTLoc(self.class, @"Search");
 }
@@ -86,6 +87,6 @@ static NSString *VDTApplicationListPrefsToken(void) {
 
 - (NSString *)previewStringForApplicationWithIdentifier:(NSString *)applicationID {
     return VDTListConfigurationEnabled(applicationID, VDTConfigTypeApp, nil)
-        ? VDTLoc(self.class, @"Configuration enabled") : @"";
+        ? VDTLoc(self.class, @"On") : @"";
 }
 @end

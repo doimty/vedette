@@ -1,8 +1,16 @@
 #import "VDTNiceValueListController.h"
 #import "VDTProcessConfiguration.h"
 #import "VDTNicePreferences.h"
+#import "VDTStyle.h"
 
 @implementation VDTNiceValueListController
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.tintColor = VDTAccentColor();
+    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
+    VDTStyleTable(self.table);
+}
 
 - (VDTNicePreferences *)nicePreferencesOwner {
     PSViewController *controller = self.parentController;
