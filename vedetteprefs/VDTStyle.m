@@ -1,11 +1,9 @@
 #import "VDTStyle.h"
 
+// No fixed brand color: the teal was an old-version leftover. Use the
+// system tint (blue) so switches, links and the header icon follow iOS.
 UIColor *VDTAccentColor(void) {
-    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
-        return traits.userInterfaceStyle == UIUserInterfaceStyleDark
-            ? [UIColor colorWithRed:0.42 green:0.82 blue:0.76 alpha:1]
-            : [UIColor colorWithRed:0.08 green:0.43 blue:0.40 alpha:1];
-    }];
+    return UIColor.systemBlueColor;
 }
 
 UIColor *VDTSlateColor(void) {

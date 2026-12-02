@@ -1545,7 +1545,7 @@ index 3b9580e..e3b5462 100644
          UIViewController *parentController = (UIViewController *)[self valueForKey:@"_parentController"];
          
 diff --git a/vedetteprefs/VDTRootListController.m b/vedetteprefs/VDTRootListController.m
-index bd51c72..3ad909d 100644
+index bd51c72..de3391c 100644
 --- a/vedetteprefs/VDTRootListController.m
 +++ b/vedetteprefs/VDTRootListController.m
 @@ -21,7 +21,10 @@
@@ -1573,15 +1573,16 @@ index bd51c72..3ad909d 100644
  @implementation VDTRootListController
  
  + (void)initialize {
-@@ -57,31 +66,33 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
+@@ -57,31 +66,34 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
  - (NSArray *)specifiers {
      if (!_specifiers) {
          NSMutableArray *rootSpecifiers = [[NSMutableArray alloc] init];
 -        
 +
-+        // Standalone header, separate from the global switch.
++        // Inline header (icon left, text right), like the rule page: the
++        // standalone centred header took too much vertical space.
 +        [rootSpecifiers addObject:[PSSpecifier emptyGroupSpecifier]];
-+        _headerSpecifier = VDTStandaloneHeaderSpecifier(@"Vedette",
++        _headerSpecifier = VDTHeaderSpecifier(@"Vedette",
 +            VDTLoc(self.class, @"Per-process CPU, priority and memory control."), @"vedette");
 +        [self applyVersionToHeader];
 +        [rootSpecifiers addObject:_headerSpecifier];
@@ -1617,7 +1618,7 @@ index bd51c72..3ad909d 100644
          //Apps
          PSSpecifier *altListSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Applications") target:nil set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:) detail:NSClassFromString(@"VDTApplicationListSubcontrollerController") cell:PSLinkListCell edit:nil];
          [altListSpec setProperty:@"VDTProcessConfiguration" forKey:@"subcontrollerClass"];
-@@ -94,20 +105,20 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
+@@ -94,20 +106,20 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
          [altListSpec setProperty:@NO forKey:@"alphabeticIndexingEnabled"];
          [altListSpec setProperty:@NO forKey:@"showIdentifiersAsSubtitle"];
          [altListSpec setProperty:@(VDTConfigTypeApp) forKey:@"configurationType"];
@@ -1642,7 +1643,7 @@ index bd51c72..3ad909d 100644
          //Backup
          PSSpecifier *backupGroupSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Backup") target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
          [backupGroupSpec setProperty:VDTLoc(self.class, @"Export saves every rule to a file you can keep in Files or share. Importing replaces the current rules; the previous rules are kept as a backup.") forKey:@"footerText"];
-@@ -115,38 +126,34 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
+@@ -115,38 +127,34 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
  
          PSSpecifier *exportSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Export rules") target:self set:nil get:nil detail:nil cell:PSButtonCell edit:nil];
          [exportSpec setButtonAction:@selector(exportRules:)];
@@ -1693,7 +1694,7 @@ index bd51c72..3ad909d 100644
          [rootSpecifiers addObject:about];
  
          _specifiers = rootSpecifiers;
-@@ -155,6 +162,30 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
+@@ -155,6 +163,30 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
      return _specifiers;
  }
  
@@ -1724,7 +1725,7 @@ index bd51c72..3ad909d 100644
  -(void)viewDidLoad {
      [super viewDidLoad];
      self.title = @"Vedette";
-@@ -183,26 +214,11 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
+@@ -183,26 +215,11 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
      // PSListController may omit optional willDisplayCell on iOS 15.
      UITableViewCell *cell = [super tableView:tableView cellForRowAtIndexPath:indexPath];
      VDTStyleCell(cell);
@@ -1753,7 +1754,7 @@ index bd51c72..3ad909d 100644
  - (id)readPreferenceValue:(PSSpecifier*)specifier {
      return valueForKey(specifier.properties[@"key"]) ?: specifier.properties[@"default"];
  }
-@@ -212,11 +228,11 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
+@@ -212,11 +229,11 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
  }
  
  -(void)reset{
@@ -1770,7 +1771,7 @@ index bd51c72..3ad909d 100644
          NSError *error = nil;
          [[NSFileManager defaultManager] removeItemAtPath:PREFS_PATH_TMP error:nil];
  
-@@ -228,23 +244,18 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
+@@ -228,23 +245,18 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
          }
  
          [[NSFileManager defaultManager] copyItemAtPath:PREFS_PATH toPath:PREFS_PATH_TMP error:&error];
@@ -1799,7 +1800,7 @@ index bd51c72..3ad909d 100644
          if (error){
              errorAlert(error);
              return;
-@@ -254,23 +265,20 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
+@@ -254,23 +266,20 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
              [self reloadSpecifiers];
          }
      }];
@@ -1830,7 +1831,7 @@ index bd51c72..3ad909d 100644
      [alert addAction:[UIAlertAction actionWithTitle:VDTLoc(self.class, @"OK") style:UIAlertActionStyleDefault handler:nil]];
      [self presentViewController:alert animated:YES completion:nil];
  }
-@@ -287,7 +295,7 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
+@@ -287,7 +296,7 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
  - (void)exportRules:(PSSpecifier *)specifier {
      id rules = [NSDictionary dictionaryWithContentsOfFile:PREFS_PATH];
      if (![rules isKindOfClass:[NSDictionary class]] || [rules count] == 0) {
@@ -1839,7 +1840,7 @@ index bd51c72..3ad909d 100644
          return;
      }
      NSDateFormatter *formatter = [NSDateFormatter new];
-@@ -298,7 +306,7 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
+@@ -298,7 +307,7 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
      NSError *error = nil;
      NSData *data = [NSPropertyListSerialization dataWithPropertyList:rules format:NSPropertyListXMLFormat_v1_0 options:0 error:&error];
      if (!data || ![data writeToURL:url options:NSDataWritingAtomic error:&error]) {
@@ -1848,7 +1849,7 @@ index bd51c72..3ad909d 100644
          return;
      }
      UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
-@@ -328,11 +336,11 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
+@@ -328,11 +337,11 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
      id rules = (data.length > 0 && data.length <= VDT_RULES_IMPORT_LIMIT) ?
          [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:NULL error:nil] : nil;
      if (!VDTLooksLikeVedetteRules(rules)) {
@@ -1863,7 +1864,7 @@ index bd51c72..3ad909d 100644
          preferredStyle:UIAlertControllerStyleAlert];
      [confirm addAction:[UIAlertAction actionWithTitle:VDTLoc(self.class, @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
      [confirm addAction:[UIAlertAction actionWithTitle:VDTLoc(self.class, @"Import") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
-@@ -349,12 +357,14 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
+@@ -349,12 +358,14 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
          [fm copyItemAtPath:PREFS_PATH toPath:previous error:nil];
      }
      if (![rules writeToFile:PREFS_PATH atomically:YES]) {
@@ -1903,19 +1904,29 @@ index 333f2dc..68691eb 100644
  void VDTStyleTable(UITableView *table);
  void VDTStyleCell(UITableViewCell *cell);
 diff --git a/vedetteprefs/VDTStyle.m b/vedetteprefs/VDTStyle.m
-index 4925527..fde817d 100644
+index 4925527..c251f6b 100644
 --- a/vedetteprefs/VDTStyle.m
 +++ b/vedetteprefs/VDTStyle.m
-@@ -8,11 +8,70 @@ UIColor *VDTAccentColor(void) {
-     }];
- }
+@@ -1,11 +1,13 @@
+ #import "VDTStyle.h"
  
-+UIColor *VDTSlateColor(void) {
-+    return [UIColor colorWithRed:0.42 green:0.52 blue:0.66 alpha:1];
++// No fixed brand color: the teal was an old-version leftover. Use the
++// system tint (blue) so switches, links and the header icon follow iOS.
+ UIColor *VDTAccentColor(void) {
+-    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+-        return traits.userInterfaceStyle == UIUserInterfaceStyleDark
+-            ? [UIColor colorWithRed:0.42 green:0.82 blue:0.76 alpha:1]
+-            : [UIColor colorWithRed:0.08 green:0.43 blue:0.40 alpha:1];
+-    }];
++    return UIColor.systemBlueColor;
 +}
 +
++UIColor *VDTSlateColor(void) {
++    return [UIColor colorWithRed:0.42 green:0.52 blue:0.66 alpha:1];
+ }
+ 
  UIImage *VDTSettingsSymbol(NSString *name) {
-     return [UIImage systemImageNamed:name withConfiguration:
+@@ -13,6 +15,61 @@ UIImage *VDTSettingsSymbol(NSString *name) {
          [UIImageSymbolConfiguration configurationWithPointSize:21 weight:UIImageSymbolWeightRegular]];
  }
  
@@ -1977,7 +1988,7 @@ index 4925527..fde817d 100644
  void VDTStyleTable(UITableView *table) {
      table.backgroundColor = UIColor.systemGroupedBackgroundColor;
      table.tintColor = VDTAccentColor();
-@@ -22,6 +81,7 @@ void VDTStyleTable(UITableView *table) {
+@@ -22,6 +79,7 @@ void VDTStyleTable(UITableView *table) {
  }
  
  void VDTStyleCell(UITableViewCell *cell) {

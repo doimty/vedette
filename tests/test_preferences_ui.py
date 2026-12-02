@@ -146,7 +146,9 @@ class PreferencesUIContracts(unittest.TestCase):
                      'VDTApplicationListSubcontrollerController.m', 'ChoicyPreferences/CHPListController.m']:
             self.assertIn('tableViewStyle { return UITableViewStyleInsetGrouped; }', (PREFS / path).read_text())
         self.assertNotIn(' appearance]', self.sources)
-        for name, factory in (('VDTRootListController.m', 'VDTStandaloneHeaderSpecifier('),
+        # Both pages use the inline header cell (icon left, text right);
+        # the root page's standalone centred header took too much space.
+        for name, factory in (('VDTRootListController.m', 'VDTHeaderSpecifier('),
                               ('VDTProcessConfiguration.m', 'VDTHeaderSpecifier(')):
             source = (PREFS / name).read_text()
             self.assertIn(factory, source)
