@@ -324,10 +324,32 @@ index d761aa0..83e1ea9 100644
  }
  
 diff --git a/vedetteprefs/Resources/en.lproj/Localizable.strings b/vedetteprefs/Resources/en.lproj/Localizable.strings
-index 1b9067c..c2cc6ce 100644
+index 1b9067c..16ade29 100644
 --- a/vedetteprefs/Resources/en.lproj/Localizable.strings
 +++ b/vedetteprefs/Resources/en.lproj/Localizable.strings
-@@ -329,3 +329,63 @@
+@@ -3,13 +3,11 @@
+ "Action" = "Action";
+ "Action for CPU limits violation." = "Action for CPU limits violation.";
+ "Applications" = "Applications";
+-"Built on Vedette by udevs. Interface by doimty." = "Built on Vedette by udevs. Interface by doimty.";
+ "CPU limit (%)" = "CPU limit (%)";
+ "Cancel" = "Cancel";
+ "Configuration enabled" = "Configuration enabled";
+ "Contact" = "Contact";
+ "Control" = "Control";
+-"Created by udevs" = "Created by udevs";
+ "Credits" = "Credits";
+ "Daemons" = "Daemons";
+ "Development" = "Development";
+@@ -75,7 +73,6 @@
+ "Tweak" = "Tweak";
+ "Twitter" = "Twitter";
+ "Vedette" = "Vedette";
+-"Vedette by udevs. App lists use AltList; daemon discovery is based on Choicy. This interface is maintained by doimty." = "Vedette by udevs. App lists use AltList; daemon discovery is based on Choicy. This interface is maintained by doimty.";
+ "Violation Policy Selection" = "Violation Policy Selection";
+ "Yes" = "Yes";
+ "⚠️WARNING⚠️" = "⚠️WARNING⚠️";
+@@ -329,3 +326,63 @@
  "Import" = "Import";
  "Import failed. The current rules were not changed." = "Import failed. The current rules were not changed.";
  "Rules imported." = "Rules imported.";
@@ -392,10 +414,24 @@ index 1b9067c..c2cc6ce 100644
 +"Your current rules are kept as a backup." = "Your current rules are kept as a backup.";
 +"sec" = "sec";
 diff --git a/vedetteprefs/Resources/zh-Hans.lproj/Localizable.strings b/vedetteprefs/Resources/zh-Hans.lproj/Localizable.strings
-index d72f56d..6ca2d0d 100644
+index d72f56d..58e8765 100644
 --- a/vedetteprefs/Resources/zh-Hans.lproj/Localizable.strings
 +++ b/vedetteprefs/Resources/zh-Hans.lproj/Localizable.strings
-@@ -62,7 +62,7 @@
+@@ -3,13 +3,11 @@
+ "Action" = "处理方式";
+ "Action for CPU limits violation." = "超出 CPU 限制时的处理方式。";
+ "Applications" = "应用";
+-"Built on Vedette by udevs. Interface by doimty." = "基于 udevs 的 Vedette，由 doimty 维护此界面。";
+ "CPU limit (%)" = "CPU 上限（%）";
+ "Cancel" = "取消";
+ "Configuration enabled" = "已启用";
+ "Contact" = "联系作者";
+ "Control" = "控制";
+-"Created by udevs" = "由 udevs 开发";
+ "Credits" = "致谢";
+ "Daemons" = "守护进程";
+ "Development" = "支持作者";
+@@ -62,7 +60,7 @@
  "Respring" = "重载界面";
  "Restart the system interface? This is not required for ordinary rule changes." = "重新载入系统界面？通常修改规则后不需要此操作。";
  "Rule" = "规则";
@@ -404,7 +440,15 @@ index d72f56d..6ca2d0d 100644
  "Set maximum allowed CPU usage and/or interval (s).\n\nWARNING: If throttle percentage is set to too low, iOS will terminate it regardless due to timeout and not being able to finish tasks on time." = "设置允许的最高 CPU 占用，以及统计时间窗口（秒）。\n\n警告：如果限速百分比设得过低，进程可能会因为超时、无法按时完成任务而被 iOS 直接终止。";
  "Simple, selective CPU control for apps and daemons." = "简洁的应用与守护进程 CPU 管理工具。";
  "Support Development" = "支持开发";
-@@ -124,10 +124,10 @@
+@@ -75,7 +73,6 @@
+ "Tweak" = "插件";
+ "Twitter" = "Twitter";
+ "Vedette" = "Vedette";
+-"Vedette by udevs. App lists use AltList; daemon discovery is based on Choicy. This interface is maintained by doimty." = "Vedette 原作者为 udevs。应用列表使用 AltList，守护进程发现基于 Choicy。此界面由 doimty 维护。";
+ "Violation Policy Selection" = "超限处理";
+ "Yes" = "是";
+ "⚠️WARNING⚠️" = "⚠️警告⚠️";
+@@ -124,10 +121,10 @@
  "Independent rule off" = "独立规则已关闭";
  "Without an independent rule, this extension follows its containing app. Saving any setting creates an override; a disabled override removes Vedette CPU limits for this extension." = "未单独设置时跟随所属 App。修改任一设置后改用独立规则；关闭独立规则后，Vedette 不再限制此扩展的 CPU。";
  "Remove this extension's independent rule and use its containing app's rule?" = "删除此扩展的独立规则，恢复跟随所属 App？";
@@ -417,7 +461,7 @@ index d72f56d..6ca2d0d 100644
  "Memory" = "内存";
  "Priority band" = "优先级档位";
  "Reclaim priority" = "回收优先级";
-@@ -143,12 +143,12 @@
+@@ -143,12 +140,12 @@
  "CPU follows app; independent rules off" = "CPU 跟随 App；其他规则已关";
  "Follow containing app CPU" = "CPU 跟随所属 App";
  "Without its own CPU fields, this extension follows its app's CPU rule. Saving CPU settings creates a CPU override; a disabled CPU override removes Vedette CPU limits. Nice and resource rules stay independent." = "没有自己的 CPU 字段时，跟随所属 App 的 CPU 规则。保存 CPU 设置后改用独立 CPU 规则；关闭独立 CPU 开关后不再限制此扩展的 CPU。nice 和资源规则不受影响。";
@@ -432,7 +476,7 @@ index d72f56d..6ca2d0d 100644
  "Last check: %@" = "上次检查：%@";
  "Last read back: %@" = "上次读回：%@";
  "Bounded retry pending" = "等待有限重试";
-@@ -329,3 +329,63 @@
+@@ -329,3 +326,63 @@
  "Import" = "导入";
  "Import failed. The current rules were not changed." = "导入失败，当前规则未改动。";
  "Rules imported." = "规则已导入。";

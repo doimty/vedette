@@ -3,13 +3,11 @@
 "Action" = "处理方式";
 "Action for CPU limits violation." = "超出 CPU 限制时的处理方式。";
 "Applications" = "应用";
-"Built on Vedette by udevs. Interface by doimty." = "基于 udevs 的 Vedette，由 doimty 维护此界面。";
 "CPU limit (%)" = "CPU 上限（%）";
 "Cancel" = "取消";
 "Configuration enabled" = "已启用";
 "Contact" = "联系作者";
 "Control" = "控制";
-"Created by udevs" = "由 udevs 开发";
 "Credits" = "致谢";
 "Daemons" = "守护进程";
 "Development" = "支持作者";
@@ -75,7 +73,6 @@
 "Tweak" = "插件";
 "Twitter" = "Twitter";
 "Vedette" = "Vedette";
-"Vedette by udevs. App lists use AltList; daemon discovery is based on Choicy. This interface is maintained by doimty." = "Vedette 原作者为 udevs。应用列表使用 AltList，守护进程发现基于 Choicy。此界面由 doimty 维护。";
 "Violation Policy Selection" = "超限处理";
 "Yes" = "是";
 "⚠️WARNING⚠️" = "⚠️警告⚠️";

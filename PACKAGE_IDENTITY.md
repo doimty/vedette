@@ -7,7 +7,7 @@ User requested own Bundle ID while ui3 section-overlap fix was in progress.
 | Debian package identifier | com.udevs.vedette | com.doimty.vedette |
 | Settings CFBundleIdentifier | com.udevs.vedetteprefs | com.doimty.vedetteprefs |
 | Maintainer | udevs | doimty |
-| Author (control field) | udevs | doimty (since 1.1.15-1; original authorship stays credited in source headers, LICENSE and the About page) |
+| Author (control field) | udevs | doimty (since 1.1.15-1; original authorship stays credited in source headers and LICENSE; the About page no longer carries an upstream credit line) |
 
 ## Compatibility, not a rule migration
 
