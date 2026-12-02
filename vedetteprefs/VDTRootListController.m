@@ -67,9 +67,10 @@ static BOOL VDTHasSavedRules(void) {
     if (!_specifiers) {
         NSMutableArray *rootSpecifiers = [[NSMutableArray alloc] init];
 
-        // Standalone header, separate from the global switch.
+        // Inline header (icon left, text right), like the rule page: the
+        // standalone centred header took too much vertical space.
         [rootSpecifiers addObject:[PSSpecifier emptyGroupSpecifier]];
-        _headerSpecifier = VDTStandaloneHeaderSpecifier(@"Vedette",
+        _headerSpecifier = VDTHeaderSpecifier(@"Vedette",
             VDTLoc(self.class, @"Per-process CPU, priority and memory control."), @"vedette");
         [self applyVersionToHeader];
         [rootSpecifiers addObject:_headerSpecifier];
