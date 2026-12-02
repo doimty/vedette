@@ -583,6 +583,27 @@ index 30f1146..b66c7e7 100644
      return cell;
  }
  @end
+diff --git a/vedetteprefs/VDTActionListController.m b/vedetteprefs/VDTActionListController.m
+index b847687..4c97e56 100644
+--- a/vedetteprefs/VDTActionListController.m
++++ b/vedetteprefs/VDTActionListController.m
+@@ -1,8 +1,16 @@
+ #import "VDTActionListController.h"
+ #import "VDTProcessConfiguration.h"
++#import "VDTStyle.h"
+ 
+ @implementation VDTActionListController
+ 
++- (void)viewDidLoad {
++    [super viewDidLoad];
++    self.view.tintColor = VDTAccentColor();
++    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
++    VDTStyleTable(self.table);
++}
++
+ - (VDTProcessConfiguration *)ownerConfiguration {
+     PSViewController *parent = self.parentController;
+     return [parent isKindOfClass:VDTProcessConfiguration.class]
 diff --git a/vedetteprefs/VDTApplicationListSubcontrollerController.m b/vedetteprefs/VDTApplicationListSubcontrollerController.m
 index ca581cb..cc2a838 100644
 --- a/vedetteprefs/VDTApplicationListSubcontrollerController.m
@@ -1057,6 +1078,28 @@ index a52175d..c9a5f8f 100644
          preferredStyle:UIAlertControllerStyleAlert];
      [alert addAction:[UIAlertAction actionWithTitle:VDTLoc(self.class, @"Cancel")
          style:UIAlertActionStyleCancel handler:nil]];
+diff --git a/vedetteprefs/VDTNiceValueListController.m b/vedetteprefs/VDTNiceValueListController.m
+index bcdcefe..7787cd1 100644
+--- a/vedetteprefs/VDTNiceValueListController.m
++++ b/vedetteprefs/VDTNiceValueListController.m
+@@ -1,9 +1,17 @@
+ #import "VDTNiceValueListController.h"
+ #import "VDTProcessConfiguration.h"
+ #import "VDTNicePreferences.h"
++#import "VDTStyle.h"
+ 
+ @implementation VDTNiceValueListController
+ 
++- (void)viewDidLoad {
++    [super viewDidLoad];
++    self.view.tintColor = VDTAccentColor();
++    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
++    VDTStyleTable(self.table);
++}
++
+ - (VDTNicePreferences *)nicePreferencesOwner {
+     PSViewController *controller = self.parentController;
+     while (controller && ![controller isKindOfClass:[VDTProcessConfiguration class]])
 diff --git a/vedetteprefs/VDTProcessConfiguration.h b/vedetteprefs/VDTProcessConfiguration.h
 index 363a1d0..108c9ab 100644
 --- a/vedetteprefs/VDTProcessConfiguration.h
