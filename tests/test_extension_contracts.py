@@ -188,7 +188,17 @@ def localization_contract(path, source):
             "Remove only this extension's nice settings and follow its app? CPU, memory and Jetsam rules will be kept.":
                 '仅删除此扩展的 nice 设置并恢复跟随所属 App？CPU、内存和回收优先级规则将保留。',
         })
+    # About page: the upstream credit lines are no longer shown, so their
+    # now-unused keys were removed on review. They must stay absent.
+    removed = frozenset({
+        'Built on Vedette by udevs. Interface by doimty.',
+        'Created by udevs',
+        'Vedette by udevs. App lists use AltList; daemon discovery is based on Choicy. This interface is maintained by doimty.',
+    })
     for key, value in old.items():
+        if key in removed:
+            assert key not in now, 'removed credit key returned: ' + key
+            continue
         assert now.get(key) == reviewed.get(key, value), 'legacy translation changed: ' + key
     assert 'App extensions' in now and 'Follow containing app' in now, 'extension labels missing'
 

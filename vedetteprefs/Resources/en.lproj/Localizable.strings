@@ -3,13 +3,11 @@
 "Action" = "Action";
 "Action for CPU limits violation." = "Action for CPU limits violation.";
 "Applications" = "Applications";
-"Built on Vedette by udevs. Interface by doimty." = "Built on Vedette by udevs. Interface by doimty.";
 "CPU limit (%)" = "CPU limit (%)";
 "Cancel" = "Cancel";
 "Configuration enabled" = "Configuration enabled";
 "Contact" = "Contact";
 "Control" = "Control";
-"Created by udevs" = "Created by udevs";
 "Credits" = "Credits";
 "Daemons" = "Daemons";
 "Development" = "Development";
@@ -75,7 +73,6 @@
 "Tweak" = "Tweak";
 "Twitter" = "Twitter";
 "Vedette" = "Vedette";
-"Vedette by udevs. App lists use AltList; daemon discovery is based on Choicy. This interface is maintained by doimty." = "Vedette by udevs. App lists use AltList; daemon discovery is based on Choicy. This interface is maintained by doimty.";
 "Violation Policy Selection" = "Violation Policy Selection";
 "Yes" = "Yes";
 "⚠️WARNING⚠️" = "⚠️WARNING⚠️";
