@@ -29,7 +29,7 @@ def verify(deb,scheme):
     fields={k:v.strip() for k,v in fields.items()}
     expected={'Package':'com.doimty.vedette','Version':VERSION,'Description':DESCRIPTION,
         'Architecture':'iphoneos-arm64' if scheme=='rootless' else 'iphoneos-arm64e',
-        'Maintainer':'doimty','Author':'udevs','Conflicts':'com.udevs.vedette','Replaces':'com.udevs.vedette',
+        'Maintainer':'doimty','Author':'doimty','Conflicts':'com.udevs.vedette','Replaces':'com.udevs.vedette',
         'Icon':'https://doimty.github.io/icons/com.doimty.vedette.png','Depiction':'https://doimty.github.io/depictions/com.doimty.vedette/'}
     for key,value in expected.items():assert fields[key]==value,(key,fields.get(key))
     deps='firmware (>= 15.0), roothide, preferenceloader, mobilesubstrate (>= 0.9.5000), com.opa334.altlist'

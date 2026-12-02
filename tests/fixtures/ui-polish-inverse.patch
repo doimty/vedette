@@ -25,10 +25,10 @@ index 31d66c1..9e1733d 100644
      if fields.get('Architecture','').strip()!=ARCH[scheme]: raise ValueError('staged scheme/architecture mismatch')
      old='Depends: firmware (>= 15.0), roothide, preferenceloader, mobilesubstrate (>= 0.9.5000), com.opa334.altlist'
 diff --git a/control b/control
-index aed3796..fe13ff8 100644
+index aed3796..cbd1b4c 100644
 --- a/control
 +++ b/control
-@@ -1,6 +1,6 @@
+@@ -1,12 +1,12 @@
  Package: com.doimty.vedette
  Name: Vedette
 -Version: 1.1.14-9
@@ -36,6 +36,13 @@ index aed3796..fe13ff8 100644
  Architecture: iphoneos-arm
  Description: 按应用与守护进程独立管理 CPU 限制和 nice 调度优先级，支持内存上限及回收优先级规则
  Conflicts: com.udevs.vedette
+ Replaces: com.udevs.vedette
+ Maintainer: doimty
+-Author: udevs
++Author: doimty
+ Section: Tweaks
+ Depends: firmware (>= 15.0), roothide, preferenceloader, mobilesubstrate (>= 0.9.5000), com.opa334.altlist
+ Icon: https://doimty.github.io/icons/com.doimty.vedette.png
 diff --git a/vedetteprefs/ChoicyPreferences/CHPDaemonList.h b/vedetteprefs/ChoicyPreferences/CHPDaemonList.h
 index ec92f1c..6091d68 100644
 --- a/vedetteprefs/ChoicyPreferences/CHPDaemonList.h

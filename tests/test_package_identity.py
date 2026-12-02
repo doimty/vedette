@@ -18,7 +18,7 @@ def require_ids(control,info):
     assert control['Conflicts']=='com.udevs.vedette'
     assert control['Replaces']=='com.udevs.vedette'
     assert control['Maintainer']=='doimty'
-    assert control['Author']=='udevs'
+    assert control['Author']=='doimty'
     assert info['CFBundleIdentifier']=='com.doimty.vedetteprefs'
     assert info['CFBundleExecutable']=='VedettePrefs'
     assert info['NSPrincipalClass']=='VDTRootListController'
