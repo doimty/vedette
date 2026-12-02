@@ -6,13 +6,15 @@ standalone root header with version, Settings-style icon tiles, About page
 with only the project link, version, license and Respring, rule-page
 progressive disclosure with an Advanced sub-page and help page, unit
 suffixes and CPU field validation, short status copy, extension app icons,
-pull to refresh, the persistent daemon-list cache and the 1.1.15-1 version
+pull to refresh, the persistent daemon-list cache, the new preferences icon
+(binary, SHA-256 pinned) and the 1.1.15-1 version
 pins in control, the build workflow and ci/stage_release.py. Every hunk is anchored
 to fixed Git bytes; full-file equality rejects residual unknown edits. Input
 that does not carry these regions passes through to the older layers
 (backup_delta first) unchanged, which still fail closed on unknown bytes.
 """
 from functools import lru_cache
+import hashlib
 from pathlib import Path
 import re
 import subprocess
@@ -41,6 +43,16 @@ PATHS = frozenset({
     'vedetteprefs/VDTStyle.h', 'vedetteprefs/VDTStyle.m',
 })
 FIXTURE = 'tests/fixtures/ui-polish-inverse.patch'
+# New preferences icon: binary assets cannot ride the text fixture, so each
+# reviewed replacement is pinned by the SHA-256 of its exact new bytes and
+# inverts to the immutable BASE blob; any other bytes fail closed.
+ICON_SHA256 = {
+    'vedetteprefs/Resources/Vedette.png': 'c19e37a6db3b3d3eb51769c51cc8adefa826fad64ae22671a7083317dbb9bd3c',
+    'vedetteprefs/Resources/Vedette@2x.png': 'c28eac039c046d1c54e2e657a2ae2c68d582674edd61483122a3fa66095dc5df',
+    'vedetteprefs/Resources/Vedette@3x.png': '7e139483e696c9035f8672ebf79b8954467141c54e3c6b918f28a8fd6a9ea06f',
+    'vedetteprefs/Resources/Vedette512.png': 'e28a3f60adc1fec76c6194027b358418467f1e51333e463358b982f1b35e0f57',
+}
+ICON_PATHS = frozenset(ICON_SHA256)
 
 
 def lines(data):
@@ -50,7 +62,7 @@ def lines(data):
 
 @lru_cache(maxsize=None)
 def baseline(path, revision=BASE):
-    assert path in PATHS, 'ui polish scope changed: ' + path
+    assert path in PATHS or path in ICON_PATHS, 'ui polish scope changed: ' + path
     return subprocess.check_output(['git', 'show', revision + ':' + path], cwd=ROOT)
 
 
@@ -121,8 +133,20 @@ def reviewed_regions():
     return parse_regions((ROOT / FIXTURE).read_bytes())
 
 
+def without_ui_polish_icon(path, source):
+    """Inverse the exact pinned new icon bytes to BASE; BASE bytes pass through."""
+    assert isinstance(source, bytes), 'icon delta source must be bytes: ' + path
+    base = baseline(path)
+    if source == base:
+        return source
+    assert hashlib.sha256(source).hexdigest() == ICON_SHA256[path], 'unknown ui polish icon bytes: ' + path
+    return base
+
+
 def without_ui_polish(path, source):
     """Inverse the exact UI polish hunks, or pass input lacking them onward."""
+    if path in ICON_PATHS:
+        return without_ui_polish_icon(path, source)
     if path not in PATHS:
         return source
     assert isinstance(source, (bytes, str)), 'delta source must be bytes or str'

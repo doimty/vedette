@@ -4,7 +4,9 @@ from pathlib import Path
 import subprocess
 import unittest
 
-from ui_polish_delta import BASE, FIXTURE, PATHS, baseline, reviewed_regions, without_ui_polish
+import hashlib
+
+from ui_polish_delta import BASE, FIXTURE, ICON_PATHS, ICON_SHA256, PATHS, baseline, reviewed_regions, without_ui_polish
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -47,6 +49,22 @@ class UIPolishDelta(unittest.TestCase):
                 # Forward direction: every reviewed new region is in the live source.
                 for _, new in current:
                     self.assertEqual((ROOT / path).read_bytes().count(new), 1)
+
+    def test_new_icon_bytes_pinned_and_invert_to_base(self):
+        changed = subprocess.check_output(['git', 'diff', '--name-only', BASE, '--', 'vedetteprefs/Resources/'],
+                                          cwd=ROOT, text=True).split()
+        self.assertEqual({p for p in changed if p.endswith('.png')}, ICON_PATHS)
+        for path in sorted(ICON_PATHS):
+            actual = (ROOT / path).read_bytes()
+            base = baseline(path)
+            with self.subTest(path=path):
+                self.assertTrue(actual.startswith(b'\x89PNG\r\n\x1a\n'))
+                self.assertEqual(hashlib.sha256(actual).hexdigest(), ICON_SHA256[path])
+                self.assertNotEqual(actual, base)
+                self.assertEqual(without_ui_polish(path, actual), base)
+                self.assertIs(without_ui_polish(path, base), base)
+                with self.assertRaises(AssertionError):
+                    without_ui_polish(path, actual + b'\0')
 
 
 if __name__ == '__main__':
