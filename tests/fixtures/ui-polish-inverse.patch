@@ -266,6 +266,18 @@ index 56c5c6d..8e8278b 100644
  	[self reloadSpecifiers];
  }
  
+diff --git a/vedetteprefs/ChoicyPreferences/CHPListController.m b/vedetteprefs/ChoicyPreferences/CHPListController.m
+index d761aa0..83e1ea9 100644
+--- a/vedetteprefs/ChoicyPreferences/CHPListController.m
++++ b/vedetteprefs/ChoicyPreferences/CHPListController.m
+@@ -32,6 +32,7 @@
+ 	[super viewDidLoad];
+ 	if ([self topTitle]) self.title = [self topTitle];
+ 	self.view.tintColor = VDTAccentColor();
++	self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
+ 	VDTStyleTable(self.table);
+ }
+ 
 diff --git a/vedetteprefs/Resources/en.lproj/Localizable.strings b/vedetteprefs/Resources/en.lproj/Localizable.strings
 index 1b9067c..c2cc6ce 100644
 --- a/vedetteprefs/Resources/en.lproj/Localizable.strings

@@ -22,6 +22,7 @@ PATHS = frozenset({
     'vedetteprefs/ChoicyPreferences/CHPDaemonList.h',
     'vedetteprefs/ChoicyPreferences/CHPDaemonList.m',
     'vedetteprefs/ChoicyPreferences/CHPDaemonListController.m',
+    'vedetteprefs/ChoicyPreferences/CHPListController.m',
     'vedetteprefs/Resources/en.lproj/Localizable.strings',
     'vedetteprefs/Resources/zh-Hans.lproj/Localizable.strings',
     'vedetteprefs/VDTAboutListController.m',
