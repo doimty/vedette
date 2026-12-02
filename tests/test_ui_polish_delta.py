@@ -38,7 +38,15 @@ class UIPolishDelta(unittest.TestCase):
                     without_ui_polish(path, actual + b'\nunreviewed-ui-polish-edit\n')
 
     def test_fixture_is_a_forward_diff(self):
-        self.assertTrue((ROOT / FIXTURE).read_bytes().startswith(b'diff --git a/vedetteprefs/'))
+        fixture = (ROOT / FIXTURE).read_bytes()
+        # git diff sorts paths, so the version-pinned files come first.
+        self.assertTrue(fixture.startswith(b'diff --git a/.github/workflows/roothide-build.yml '))
+        self.assertIn(b'diff --git a/vedetteprefs/', fixture)
+        for path, current in reviewed_regions().items():
+            with self.subTest(path=path):
+                # Forward direction: every reviewed new region is in the live source.
+                for _, new in current:
+                    self.assertEqual((ROOT / path).read_bytes().count(new), 1)
 
 
 if __name__ == '__main__':

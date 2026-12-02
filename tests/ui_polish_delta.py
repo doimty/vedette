@@ -6,7 +6,8 @@ standalone root header with version, Settings-style icon tiles, About page
 with only the project link, version, license and Respring, rule-page
 progressive disclosure with an Advanced sub-page and help page, unit
 suffixes and CPU field validation, short status copy, extension app icons,
-pull to refresh and the persistent daemon-list cache. Every hunk is anchored
+pull to refresh, the persistent daemon-list cache and the 1.1.15-1 version
+pins in control, the build workflow and ci/stage_release.py. Every hunk is anchored
 to fixed Git bytes; full-file equality rejects residual unknown edits. Input
 that does not carry these regions passes through to the older layers
 (backup_delta first) unchanged, which still fail closed on unknown bytes.
@@ -19,6 +20,8 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 BASE = '007fa8addb111bb2d73dce63168c3b7cb3dc4a1e'
 PATHS = frozenset({
+    # 1.1.15-1 release version pins (single field each).
+    '.github/workflows/roothide-build.yml', 'ci/stage_release.py', 'control',
     'vedetteprefs/ChoicyPreferences/CHPDaemonList.h',
     'vedetteprefs/ChoicyPreferences/CHPDaemonList.m',
     'vedetteprefs/ChoicyPreferences/CHPDaemonListController.m',

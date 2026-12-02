@@ -1,3 +1,41 @@
+diff --git a/.github/workflows/roothide-build.yml b/.github/workflows/roothide-build.yml
+index 8d1a6e1..88e3565 100644
+--- a/.github/workflows/roothide-build.yml
++++ b/.github/workflows/roothide-build.yml
+@@ -74,7 +74,7 @@ jobs:
+       THEOS_PACKAGE_SCHEME: ${{ matrix.scheme }}
+       PACKAGE_ARCH: ${{ matrix.package_arch }}
+       PACKAGE_PREFIX: ${{ matrix.prefix }}
+-      PACKAGE_VERSION: 1.1.14-9
++      PACKAGE_VERSION: 1.1.15-1
+       FINALPACKAGE: 1
+       PREFIX: /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/
+ 
+diff --git a/ci/stage_release.py b/ci/stage_release.py
+index 31d66c1..9e1733d 100644
+--- a/ci/stage_release.py
++++ b/ci/stage_release.py
+@@ -16,7 +16,7 @@ def stage_release(stage,scheme):
+     control=stage/'DEBIAN/control'
+     if not control.is_file() or control.is_symlink(): raise ValueError('missing/unsafe staged control')
+     text=control.read_text();fields=dict(line.split(':',1) for line in text.splitlines() if ':' in line)
+-    if fields.get('Package','').strip()!='com.doimty.vedette' or fields.get('Version','').strip()!='1.1.14-9':
++    if fields.get('Package','').strip()!='com.doimty.vedette' or fields.get('Version','').strip()!='1.1.15-1':
+         raise ValueError('wrong staged package/version')
+     if fields.get('Architecture','').strip()!=ARCH[scheme]: raise ValueError('staged scheme/architecture mismatch')
+     old='Depends: firmware (>= 15.0), roothide, preferenceloader, mobilesubstrate (>= 0.9.5000), com.opa334.altlist'
+diff --git a/control b/control
+index aed3796..fe13ff8 100644
+--- a/control
++++ b/control
+@@ -1,6 +1,6 @@
+ Package: com.doimty.vedette
+ Name: Vedette
+-Version: 1.1.14-9
++Version: 1.1.15-1
+ Architecture: iphoneos-arm
+ Description: 按应用与守护进程独立管理 CPU 限制和 nice 调度优先级，支持内存上限及回收优先级规则
+ Conflicts: com.udevs.vedette
 diff --git a/vedetteprefs/ChoicyPreferences/CHPDaemonList.h b/vedetteprefs/ChoicyPreferences/CHPDaemonList.h
 index ec92f1c..6091d68 100644
 --- a/vedetteprefs/ChoicyPreferences/CHPDaemonList.h
