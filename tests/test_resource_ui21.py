@@ -75,7 +75,14 @@ def detail_contract(source):
     assert 'require resource writes' not in source
     assert '[rootSpecifiers addObjectsFromArray:[self vdtCheckResultSpecifiers]];' in source
     assert 'vdtResourceReceiptText' not in source
-    assert source.index('[rootSpecifiers addObject:jetsamBandSpec];') < source.index('[rootSpecifiers addObjectsFromArray:[self vdtCheckResultSpecifiers]];')
+    # Resource rows live in vdtResourceRuleSpecifiers (Advanced page, or the
+    # flat host page); the rule page appends them or their link before checks.
+    page = function_source(source, '- (NSArray *)specifiers')
+    checks = page.index('[rootSpecifiers addObjectsFromArray:[self vdtCheckResultSpecifiers]];')
+    assert page.index('[rootSpecifiers addObjectsFromArray:[self vdtResourceRuleSpecifiers]];') < checks
+    assert page.index('[rootSpecifiers addObjectsFromArray:[self vdtAdvancedLinkSpecifiers]];') < checks
+    rows = function_source(source, '- (NSArray *)vdtResourceRuleSpecifiers')
+    assert '[rootSpecifiers addObject:jetsamBandSpec];' in rows and 'vdtCheckResultSpecifiers' not in rows
     assert 'this build only saves' not in source
 
 

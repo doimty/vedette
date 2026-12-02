@@ -309,9 +309,10 @@ static void schedule_launch_catch_up_sync(){
     if (launch_catch_up_scheduled) return;
     launch_catch_up_scheduled = YES;
 
-    // Scan once immediately for PIDs whose shared state was overwritten, then
-    // once at the trailing edge for launches coalesced during this burst.
-    reconcile_unreported_processes_sync();
+    // The reported PID was already handled by the fast path. One trailing scan
+    // covers PIDs whose shared state was overwritten and launches coalesced
+    // during this burst; a second, immediate full scan per launch only doubled
+    // proc_listpids + LaunchServices work inside runningboardd.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC),
                    vedette_serial_queue(), ^{
         launch_catch_up_scheduled = NO;

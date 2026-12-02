@@ -48,6 +48,7 @@ OWNER_FUNCS = (
     '- (void)vdtReloadIndependentRules',
     '- (void)vdtFollowMemoryApp', '- (void)vdtFollowJetsamApp',
     '- (void)vdtFollowResourceSection:', '- (void)presentResourceRuleError:',
+    '- (NSArray *)vdtResourceRuleSpecifiers',
 )
 NICE_MARKERS = (
     '// Metadata is populated only by the list\'s verified background enumeration.',
@@ -55,8 +56,8 @@ NICE_MARKERS = (
     '@implementation VDTNicePreferences',
 )
 FOUR_PINS = 'cpuEnabled || niceEnabled || memoryEnabled || jetsamEnabled'
-SUBTITLE_RESOURCE = '"CPU follows app; independent rules enabled"'
-SUBTITLE_CPU = '"Independent configurations enabled"'
+SUBTITLE_RESOURCE = '"Follows app · On"'
+SUBTITLE_CPU = '"Independent · On"'
 CPU_SKIP = '(cpuField && !VDTProcessConfigHasCPUFields(config))'
 NICE_SKIP = '(niceField && !config[@"niceEnabled"] && !config[@"niceValue"] && !config[@"niceRevision"])'
 
@@ -111,8 +112,8 @@ def list_contract(source):
     subtitle = function_source(source, LIST_FUNCS[2])
     assert 'NSDictionary *snapshot = prefs ?: getPrefs();' in subtitle
     assert 'VDTHasProcessConfig(identifier, VDTConfigTypeExtension, snapshot)' in subtitle
-    for text in (SUBTITLE_RESOURCE, SUBTITLE_CPU, '"CPU follows app; independent rules off"',
-                 '"Follow containing app"', '"Independent rule off"'):
+    for text in (SUBTITLE_RESOURCE, SUBTITLE_CPU, '"Follows app · Off"',
+                 '"Follows app"', '"Independent · Off"'):
         assert text in subtitle, 'missing subtitle distinction: ' + text
     grouped = function_source(source, LIST_FUNCS[4])
     assert grouped.count('getPrefs()') == 1, 'one snapshot per rebuild'
@@ -172,7 +173,7 @@ def extension_list_contract(source):
     preview = function_source(source, '- (id)previewStringForSpecifier:')
     assert '[specifier propertyForKey:@"vdtListPrefsSnapshot"] ?: getPrefs()' in preview
     assert 'VDTListExtensionSubtitleKey(identifier, prefs)' in preview
-    assert '"Follow containing app"' not in preview, 'no unconditional follow claim'
+    assert '"Follows app"' not in preview, 'no unconditional follow claim'
 
 
 def shared_contract(source):

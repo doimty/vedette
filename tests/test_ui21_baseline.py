@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import unittest
 from extension_projection import projected_bytes
+from ui_polish_delta import without_newer_layers as without_backup  # UI polish, then backup
 
 ROOT=Path(__file__).resolve().parents[1]
 UI2='cd0b34807c031d2e179f1ae397ea8c6847be35e3'
@@ -32,7 +33,7 @@ class UI21(unittest.TestCase):
   info=(ROOT/'vedetteprefs/Resources/Info.plist').read_text();control=(ROOT/'control').read_text()
   self.assertIn('com.doimty.vedetteprefs',info);self.assertIn('Package: com.doimty.vedette',control)
   self.assertIn('Conflicts: com.udevs.vedette',control);self.assertIn('Replaces: com.udevs.vedette',control)
-  self.assertEqual((ROOT/'Common.h').read_bytes(),base('Common.h'))
+  self.assertEqual(without_backup('Common.h',(ROOT/'Common.h').read_bytes()),base('Common.h'))
  def test_no_ui4_duplicate_sections_and_no_segment_button(self):
   self.assertFalse((ROOT/'vedetteprefs/VDTCompactMetrics.h').exists())
   source='\n'.join((ROOT/path).read_text() for path in UI_FILES)

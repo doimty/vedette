@@ -42,6 +42,7 @@ METHOD_PREFIXES = (
     '- (NSString*)validIdentifier', '-(VDTConfigType)configurationType',
     '- (NSString *)vdtNiceIdentifier', '- (VDTConfigType)vdtNiceConfigurationType',
     '- (VDTNicePreferences *)vdtNicePreferences', '- (NSArray *)specifiers',
+    '- (NSArray *)vdtResourceRuleSpecifiers',
     '- (void)presentResourceRuleError:', '- (void)vdtReloadIndependentRules',
     '- (void)setResourceRuleValue:',
     '- (id)readResourceRuleValue:',

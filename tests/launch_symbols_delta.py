@@ -126,6 +126,9 @@ def reviewed_regions():
 
 def without_launch_symbols(path, source):
     """Inverse exact new hunks or pass exact known historical input onward."""
+    # The newer UI polish and backup layers are subtracted first; they never touch other input.
+    from ui_polish_delta import without_newer_layers as without_backup  # UI polish, then backup
+    source = without_backup(path, source)
     if path not in PATHS:
         return source
     assert isinstance(source, (bytes, str)), 'delta source must be bytes or str'

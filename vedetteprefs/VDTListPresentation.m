@@ -36,15 +36,15 @@ NSString *VDTListExtensionSubtitleKey(NSString *identifier, NSDictionary *prefs)
     NSDictionary *snapshot = prefs ?: getPrefs();
     BOOL cpuOwn = VDTHasProcessConfig(identifier, VDTConfigTypeExtension, snapshot);
     BOOL enabled = VDTListConfigurationEnabled(identifier, VDTConfigTypeExtension, snapshot);
-    if (enabled) return cpuOwn ? @"Independent configurations enabled"
-        : @"CPU follows app; independent rules enabled";
+    // Short status labels; the list groups enabled rules separately.
+    if (enabled) return cpuOwn ? @"Independent · On" : @"Follows app · On";
     BOOL otherOwn = VDTHasProcessResourceRule(identifier, VDTConfigTypeExtension, @"memoryRules", snapshot)
         || VDTHasProcessResourceRule(identifier, VDTConfigTypeExtension, @"jetsamRules", snapshot);
     for (NSString *key in @[VDT_NICE_ENABLED_KEY, VDT_NICE_VALUE_KEY, VDT_NICE_REVISION_KEY]) {
         if (valueForProcessConfigKeyWithPrefs(identifier, key, nil, VDTConfigTypeExtension, snapshot)) otherOwn = YES;
     }
-    if (!cpuOwn && otherOwn) return @"CPU follows app; independent rules off";
-    return cpuOwn ? @"Independent rule off" : @"Follow containing app";
+    if (!cpuOwn && otherOwn) return @"Follows app · Off";
+    return cpuOwn ? @"Independent · Off" : @"Follows app";
 }
 
 static int VDTCompareListNames(size_t left, size_t right, void *context) {
@@ -87,10 +87,6 @@ NSMutableArray<PSSpecifier *> *VDTGroupedListSpecifiers(
         if (index == 0 || index == enabledCount) {
             PSSpecifier *group = [PSSpecifier emptyGroupSpecifier];
             group.name = VDTLoc(localizationClass, index < enabledCount ? @"Enabled Configurations" : @"Other");
-            if (index == 0) {
-                [group setProperty:VDTLoc(localizationClass,
-                    @"Grouping reflects saved per-process switches, not live monitoring status.") forKey:@"footerText"];
-            }
             [result addObject:group];
         }
         [result addObject:rows[order[index]]];

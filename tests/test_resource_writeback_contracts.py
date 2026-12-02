@@ -17,6 +17,10 @@ class Writeback(unittest.TestCase):
     with self.assertRaises(AssertionError):
      without_formal_rules(name,actual+b'\nunauthorized-writeback-edit\n')
    else:
+    # The list controllers' reviewed UI polish (pull to refresh, app icons)
+    # is subtracted exactly; every other byte stays frozen at 4c9af10.
+    from ui_polish_delta import without_ui_polish
+    actual=without_ui_polish(name,actual)
     self.assertEqual(actual,subprocess.check_output(['git','show','4c9af10:'+name],cwd=ROOT),name)
  def test_runtime_write_ahead_and_restore_authority(self):
   t=(ROOT/'VDTResourceRuntime.mm').read_text()

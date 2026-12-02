@@ -9,5 +9,4 @@
 #import <Preferences/PSSpecifier.h>
 
 @interface VDTRootListController : PSListController
-@property(nonatomic, retain) UIBarButtonItem *respringBtn;
 @end

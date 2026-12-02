@@ -25,6 +25,99 @@
 
 #import <dirent.h>
 #import <errno.h>
+#import <sys/stat.h>
+#import <sys/sysctl.h>
+
+// Persistent daemon catalogue. A full scan walks every LaunchDaemons plist,
+// recursively enumerates /System/Library/(Private)Frameworks for .xpc bundles
+// and lists /usr/{libexec,bin,sbin}: seconds on device, and paid again on
+// every cold Settings launch. The result is cached under the mobile user's
+// Caches together with a cheap fingerprint of its sources; a matching
+// fingerprint skips the scan entirely. Pull to refresh always rescans.
+#define VDT_DAEMON_CACHE_SCHEMA 1
+#define VDT_DAEMON_CACHE_LIMIT (8 * 1024 * 1024)
+
+static NSString *VDTDaemonCachePath(void) {
+    NSString *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
+    return caches.length ? [caches stringByAppendingPathComponent:@"com.doimty.vedette/daemon-list.plist"] : nil;
+}
+
+// OS build (covers the sealed system volume) plus inode/mtime of every
+// directory the scan lists (adding or removing an entry bumps its mtime) and
+// the entry count of the jailbreak LaunchDaemons directory.
+static NSDictionary *VDTDaemonSourceFingerprint(void) {
+    char build[64] = {0};
+    size_t size = sizeof(build) - 1;
+    NSString *osBuild = sysctlbyname("kern.osversion", build, &size, NULL, 0) == 0 ? @(build) : @"";
+    NSString *jbDaemons = VDT_JBROOT_PATH("/Library/LaunchDaemons");
+    NSMutableArray *directories = [NSMutableArray array];
+    for (NSString *path in @[@"/System/Library/LaunchDaemons", @"/System/Library/NanoLaunchDaemons", jbDaemons,
+                             @"/System/Library/Frameworks", @"/System/Library/PrivateFrameworks",
+                             @"/usr/libexec", @"/usr/bin", @"/usr/sbin"]) {
+        struct stat info;
+        if (stat(path.fileSystemRepresentation, &info) != 0) {
+            [directories addObject:[path stringByAppendingString:@"|missing"]];
+            continue;
+        }
+        [directories addObject:[NSString stringWithFormat:@"%@|%llu|%lld.%ld", path,
+            (unsigned long long)info.st_ino, (long long)info.st_mtimespec.tv_sec, (long)info.st_mtimespec.tv_nsec]];
+    }
+    NSArray *jbEntries = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:jbDaemons error:nil];
+    return @{@"schema": @(VDT_DAEMON_CACHE_SCHEMA), @"build": osBuild, @"directories": directories,
+             @"jbLaunchDaemons": @(jbEntries.count)};
+}
+
+static NSArray *VDTDaemonRecordsFromInfos(NSArray<VDTDaemonInfo *> *infos) {
+    NSMutableArray *records = [NSMutableArray arrayWithCapacity:infos.count];
+    for (VDTDaemonInfo *info in infos) {
+        if (!info.executablePath.length) continue;
+        NSMutableDictionary *record = [NSMutableDictionary dictionaryWithObject:info.executablePath forKey:@"path"];
+        if (info.plistIdentifier.length) record[@"plist"] = info.plistIdentifier;
+        [records addObject:record];
+    }
+    return records;
+}
+
+// nil for any malformed cache; never a partially trusted list.
+static NSArray<VDTDaemonInfo *> *VDTDaemonInfosFromRecords(id records) {
+    if (![records isKindOfClass:NSArray.class] || [records count] == 0) return nil;
+    NSMutableArray *infos = [NSMutableArray arrayWithCapacity:[records count]];
+    for (id record in (NSArray *)records) {
+        if (![record isKindOfClass:NSDictionary.class]) return nil;
+        id path = record[@"path"], plist = record[@"plist"];
+        if (![path isKindOfClass:NSString.class] || [path length] == 0) return nil;
+        if (plist && ![plist isKindOfClass:NSString.class]) return nil;
+        VDTDaemonInfo *info = [[VDTDaemonInfo alloc] init];
+        info.executablePath = path;
+        info.plistIdentifier = plist;
+        [infos addObject:info];
+    }
+    return [infos copy];
+}
+
+static NSArray<VDTDaemonInfo *> *VDTReadDaemonCache(NSDictionary **fingerprint) {
+    NSString *path = VDTDaemonCachePath();
+    NSNumber *size = path ? [[NSFileManager defaultManager] attributesOfItemAtPath:path error:nil][NSFileSize] : nil;
+    if (!size || size.unsignedLongLongValue > VDT_DAEMON_CACHE_LIMIT) return nil;
+    NSData *data = [NSData dataWithContentsOfFile:path];
+    id plist = data ? [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable
+        format:NULL error:nil] : nil;
+    if (![plist isKindOfClass:NSDictionary.class] || ![plist[@"fingerprint"] isKindOfClass:NSDictionary.class]) return nil;
+    NSArray *infos = VDTDaemonInfosFromRecords(plist[@"daemons"]);
+    if (infos && fingerprint) *fingerprint = plist[@"fingerprint"];
+    return infos;
+}
+
+static void VDTWriteDaemonCache(NSArray<VDTDaemonInfo *> *infos, NSDictionary *fingerprint) {
+    NSString *path = VDTDaemonCachePath();
+    if (!path || !fingerprint) return;
+    [[NSFileManager defaultManager] createDirectoryAtPath:path.stringByDeletingLastPathComponent
+        withIntermediateDirectories:YES attributes:nil error:nil];
+    NSData *data = [NSPropertyListSerialization dataWithPropertyList:@{@"fingerprint": fingerprint,
+        @"daemons": VDTDaemonRecordsFromInfos(infos)} format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
+    // A failed write only costs the next cold launch a scan.
+    [data writeToFile:path options:NSDataWritingAtomic error:nil];
+}
 
 // Missing optional sources are normal; IO errors are never successful empties.
 static NSArray *VDTDaemonDirectory(NSString *path, BOOL optional) {
@@ -85,12 +178,31 @@ static NSArray *VDTDaemonDirectory(NSString *path, BOOL optional) {
 	// Preserve the original loaded gate: warm opens never re-enumerate daemons.
 	if (!VDTListCatalogEnsure(&_state, NSProcessInfo.processInfo.systemUptime, false)) return;
 	uint64_t generation = _state.activeGeneration;
+	BOOL useCache = !_forceRescan;
+	BOOL showInterim = _daemonList == nil;
+	_forceRescan = NO;
 	[self sendReloadToObservers];
 	dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
 		@autoreleasepool {
 			NSArray *records = nil;
-			@try { records = [self scanDaemonList]; }
-			@catch (NSException *exception) { (void)exception; }
+			NSDictionary *fingerprint = VDTDaemonSourceFingerprint();
+			if (useCache) {
+				NSDictionary *cachedFingerprint = nil;
+				NSArray *cached = VDTReadDaemonCache(&cachedFingerprint);
+				if (cached && [cachedFingerprint isEqual:fingerprint]) {
+					records = cached;
+				} else if (cached && showInterim) {
+					// Sources changed: show the previous rows at once, rescan behind them.
+					dispatch_async(dispatch_get_main_queue(), ^{
+						[self publishInterimDaemonList:cached generation:generation];
+					});
+				}
+			}
+			if (!records) {
+				@try { records = [self scanDaemonList]; }
+				@catch (NSException *exception) { (void)exception; }
+				if (records) VDTWriteDaemonCache(records, fingerprint);
+			}
 			dispatch_async(dispatch_get_main_queue(), ^{
 				VDTListCatalogCompletion completion = VDTListCatalogComplete(&self->_state, generation, records != nil);
 				if (completion == VDTListCatalogIgnored) return;
@@ -102,9 +214,20 @@ static NSArray *VDTDaemonDirectory(NSString *path, BOOL optional) {
 	});
 }
 
+- (void)publishInterimDaemonList:(NSArray *)list generation:(uint64_t)generation
+{
+	NSAssert(NSThread.isMainThread, @"Main only");
+	// Only for the scan that is still running, and never over a real result.
+	if (!_state.loading || _state.activeGeneration != generation || _daemonList) return;
+	_daemonList = [list copy];
+	[self sendReloadToObservers];
+}
+
 - (void)refresh
 {
 	NSAssert(NSThread.isMainThread, @"Main only");
+	// Explicit refresh (pull to refresh, Retry) always rebuilds from disk.
+	_forceRescan = YES;
 	VDTListCatalogInvalidate(&_state);
 	[self updateDaemonListIfNeeded];
 }

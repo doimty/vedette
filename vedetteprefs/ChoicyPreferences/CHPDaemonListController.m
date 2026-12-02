@@ -25,6 +25,7 @@
 #import "../VDTProcessConfiguration.h"
 #import "../VDTListPresentation.h"
 #import "../VDTLocalization.h"
+#import "../VDTStyle.h"
 
 @interface PSListController()
 - (id)controllerForSpecifier:(PSSpecifier*)specifier;
@@ -35,11 +36,20 @@
 - (void)viewDidLoad
 {
 	[super viewDidLoad];
-	[self applySearchControllerHideWhileScrolling:NO];
+	// Same as the Applications and App extensions lists: the search bar
+	// hides while scrolling.
+	[self applySearchControllerHideWhileScrolling:YES];
 	[[VDTDaemonList sharedInstance] addObserver:self];
-	self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
-		initWithTitle:VDTLoc(self.class, @"Refresh") style:UIBarButtonItemStylePlain
-		target:self action:@selector(refreshDaemonRecords)];
+	// Pull to refresh forces a full rescan; opening uses the cached list.
+	UIRefreshControl *refresh = [UIRefreshControl new];
+	[refresh addTarget:self action:@selector(pullToRefresh:) forControlEvents:UIControlEventValueChanged];
+	self.table.refreshControl = refresh;
+}
+
+- (void)pullToRefresh:(UIRefreshControl *)control
+{
+	[self refreshDaemonRecords];
+	if (![VDTDaemonList sharedInstance].loading) [control endRefreshing];
 }
 
 - (void)dealloc
@@ -67,6 +77,13 @@
 {
 	_vdtVisible = NO;
 	[super viewWillDisappear:animated];
+}
+
+- (void)viewDidDisappear:(BOOL)animated
+{
+	[super viewDidDisappear:animated];
+	// Leaving mid-scan must not leave the spinner running on return.
+	[self.table.refreshControl endRefreshing];
 }
 
 - (void)reloadSpecifiers
@@ -98,7 +115,9 @@
 	{
 		NSMutableArray *rows = [NSMutableArray new];
 		VDTDaemonList *catalog = [VDTDaemonList sharedInstance];
-		if (!catalog.loaded)
+		// A cached list counts as loaded for display while it is revalidated.
+		NSArray<VDTDaemonInfo *> *daemonList = catalog.daemonList;
+		if (!daemonList)
 		{
 			if (catalog.failed) {
 				PSSpecifier *status = [PSSpecifier emptyGroupSpecifier];
@@ -116,7 +135,6 @@
 		else
 		{
 			_showsAllDaemons = YES;
-			NSArray<VDTDaemonInfo *> *daemonList = [VDTDaemonList sharedInstance].daemonList;
 			for (VDTDaemonInfo *info in daemonList)
 			{
 				NSString *name = [info displayName];
@@ -126,6 +144,9 @@
 					detail:[VDTProcessConfiguration class] cell:PSLinkListCell edit:nil];
 				[specifier setProperty:@(VDTConfigTypeDaemon) forKey:@"configurationType"];
 				[specifier setProperty:@YES forKey:@"enabled"];
+				// Same grey gear tile as the root page's Daemons row; daemons
+				// have no app icon, so every list row keeps an icon.
+				[specifier setProperty:VDTIconTile(@"gearshape.2.fill", UIColor.systemGrayColor) forKey:@"iconImage"];
 				// Keep the original basename identity, including Apple daemons.
 				[specifier setProperty:[info displayName] forKey:@"daemonName"];
 				[specifier setProperty:info forKey:@"daemonInfo"];
@@ -160,7 +181,7 @@
 - (id)previewStringForSpecifier:(PSSpecifier*)specifier
 {
 	return VDTListConfigurationEnabled([specifier propertyForKey:@"daemonName"], VDTConfigTypeDaemon, nil)
-		? VDTLoc(self.class, @"Configuration enabled") : @"";
+		? VDTLoc(self.class, @"On") : @"";
 }
 
 - (void)reloadValueOfSelectedSpecifier
@@ -177,6 +198,7 @@
 		dispatch_async(dispatch_get_main_queue(), ^{ [self daemonListDidUpdate:list]; });
 		return;
 	}
+	if (!list.loading) [self.table.refreshControl endRefreshing];
 	[self reloadSpecifiers];
 }
 

@@ -32,6 +32,7 @@
 	[super viewDidLoad];
 	if ([self topTitle]) self.title = [self topTitle];
 	self.view.tintColor = VDTAccentColor();
+	self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
 	VDTStyleTable(self.table);
 }
 
