@@ -5,6 +5,9 @@ name: Package Vedette (no host tests)
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - feat/ui-polish
 
 jobs:
   package:
