@@ -271,8 +271,9 @@ static void *watch_parent(void *unused) {
     parent_watch_kq = kq;
     parent_watch_pid = (pid_t)expected;
     pthread_t thread;
-    if (pthread_create(&thread, NULL, watch_parent, NULL) != 0) {
-        vlog("worker: exit reason=watch-thread errno=%d", errno);
+    int threadError = pthread_create(&thread, NULL, watch_parent, NULL);
+    if (threadError != 0) {
+        vlog("worker: exit reason=watch-thread error=%d", threadError);
         exit(0);
     }
     pthread_detach(thread);
