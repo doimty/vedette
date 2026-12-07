@@ -254,3 +254,13 @@ Run as root (`sudo -i` in NewTerm/SSH). `pid` stands for the target process id.
   the extension nice inheritance footer to "Without its own nice settings…";
   the `nice.owner-reload` check now looks for that text (also pre-existing). The orphaned
   Localizable key is left in place; `main` itself is unchanged.
+* `test_check_result_model_native` source contract was also stale since the
+  `fcdf1f2` settings-page unification (pre-existing on `main`): it expected the
+  check-result rows after `jetsamBandSpec` in `-specifiers`, but the memory /
+  jetsam rows now live in `-vdtResourceRuleSpecifiers`. The order check now
+  anchors on that call, and the CPU / nice freeze comparisons go through
+  `ui_polish_delta.without_newer_layers` like every other freeze check.
+* RootHide release layout requires every payload binary to link
+  `@loader_path/.jbroot/usr/lib/libroothide.dylib`. The 1.2.0 forwarder no
+  longer includes `roothide.h` (module autolink), so `Makefile` adds
+  `-lroothide` to `Vedette_LDFLAGS` for RootHide builds only.

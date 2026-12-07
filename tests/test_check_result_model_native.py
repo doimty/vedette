@@ -30,7 +30,12 @@ def source_contracts():
     cell = (PREFS / 'VDTCheckResultCell.m').read_text()
     model = MODEL.read_text()
     insertion = '[rootSpecifiers addObjectsFromArray:[self vdtCheckResultSpecifiers]];'
-    assert owner.count(insertion) == 1 and owner.index(insertion) > owner.index('[rootSpecifiers addObject:jetsamBandSpec];')
+    # UI polish (fcdf1f2) moved the memory/jetsam rows into
+    # -vdtResourceRuleSpecifiers; check results still follow the resource section.
+    resources = 'if (flatPage) [rootSpecifiers addObjectsFromArray:[self vdtResourceRuleSpecifiers]];'
+    assert owner.count(insertion) == 1 and owner.count(resources) == 1
+    assert owner.index(insertion) > owner.index(resources)
+    assert '[rootSpecifiers addObject:jetsamBandSpec];' in function_source(owner, '- (NSArray *)vdtResourceRuleSpecifiers')
     assert 'vdtResourceReceiptText' not in owner
     assert 'Nice execution status' not in nice and 'Check / retry nice' not in nice
     assert adapter.count('VDTLoc(self.class, @"Check / retry nice")') == 1
@@ -61,6 +66,11 @@ def source_contracts():
     assert '$(wildcard *.m)' in (PREFS / 'Makefile').read_text(), 'new UI files not built'
     # Independent, exact CPU and settings checks: do not rely on regenerated
     # formal projections to rubber-stamp changed CPU behavior.
+    # Compare through the reviewed newer delta layers (vedetted, UI polish,
+    # backup), as every other freeze check does since 285ef18.
+    from ui_polish_delta import without_newer_layers
+    owner = without_newer_layers('vedetteprefs/VDTProcessConfiguration.m', owner)
+    nice = without_newer_layers('vedetteprefs/VDTNicePreferences.m', nice)
     previous = subprocess.check_output(['git', 'show', BASE + ':vedetteprefs/VDTProcessConfiguration.m'], cwd=ROOT).decode()
     for prefix in ('- (void)setProcessConfigValue:', '- (id)readProcessConfigValue:'):
         assert function_source(owner, prefix) == function_source(previous, prefix), 'CPU behavior changed'
