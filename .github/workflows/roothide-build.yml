@@ -12,6 +12,7 @@ on:
       - fix/proc-identity-guard
       - release/1.1.13
       - fix/resource-comfort-20261030
+      - feat/vedetted
     paths:
       - '.github/workflows/roothide-build.yml'
       - '**/*.h'
@@ -74,7 +75,7 @@ jobs:
       THEOS_PACKAGE_SCHEME: ${{ matrix.scheme }}
       PACKAGE_ARCH: ${{ matrix.package_arch }}
       PACKAGE_PREFIX: ${{ matrix.prefix }}
-      PACKAGE_VERSION: 1.1.15-1
+      PACKAGE_VERSION: 1.2.0
       FINALPACKAGE: 1
       PREFIX: /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/
 
@@ -202,11 +203,19 @@ jobs:
           python3 -B tests/verify_nice_archive.py "$deb" "$THEOS_PACKAGE_SCHEME"
           nicectl="/tmp/vedette-package$PACKAGE_PREFIX/usr/libexec/vedette-nicectl"
           test -x "$nicectl"
+          vedetted="/tmp/vedette-package$PACKAGE_PREFIX/usr/libexec/vedetted"
+          test -x "$vedetted"
+          test -f "/tmp/vedette-package$PACKAGE_PREFIX/Library/LaunchDaemons/com.doimty.vedetted.plist"
           nm -u "$dylib" > /tmp/vedette-main-imports.txt
           nm -u "$nicectl" > /tmp/vedette-nicectl-imports.txt
-          grep -Eq '(^|[[:space:]])_setpriority$' /tmp/vedette-main-imports.txt
+          nm -u "$vedetted" > /tmp/vedette-engine-imports.txt
+          # 1.2.0: policy syscalls live in the engine daemon only; the injected
+          # dylib is a forwarder and the removal tool never renices.
+          grep -Eq '(^|[[:space:]])_setpriority$' /tmp/vedette-engine-imports.txt
+          grep -Eq '(^|[[:space:]])_memorystatus_control$' /tmp/vedette-engine-imports.txt
+          ! grep -Eq '(^|[[:space:]])_setpriority$' /tmp/vedette-main-imports.txt
           ! grep -Eq '(^|[[:space:]])_setpriority$' /tmp/vedette-nicectl-imports.txt
-          for binary in "$dylib" "$prefs_binary" "$nicectl"; do
+          for binary in "$dylib" "$prefs_binary" "$nicectl" "$vedetted"; do
             lipo "$binary" -verify_arch arm64 arm64e
             otool -l "$binary" > /tmp/vedette-load-commands.txt
             grep -q 'LC_DYLD_CHAINED_FIXUPS' /tmp/vedette-load-commands.txt

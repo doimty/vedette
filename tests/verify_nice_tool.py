@@ -7,13 +7,22 @@ EXPECTED_ENTITLEMENTS = {
     'com.apple.private.security.storage.AppBundles': True,
     'com.apple.private.security.storage.AppDataContainers': True,
 }
+# The engine daemon additionally needs the private task/memorystatus rights
+# runningboardd used to lend it before 1.2.0.
+VEDETTED_ENTITLEMENTS = dict(EXPECTED_ENTITLEMENTS, **{
+    'com.apple.private.memorystatus': True,
+    'com.apple.private.kernel.jetsam': True,
+    'com.apple.private.kernel.override-cpumon': True,
+    'com.apple.private.coreservices.canmaplsdatabase': True,
+})
 ROOT_HIDE_DEPENDENCY = '@loader_path/.jbroot/usr/lib/libroothide.dylib'
 
 def u32(blob, offset):
     assert offset >= 0 and offset + 4 <= len(blob), 'truncated integer'
     return struct.unpack_from('>I', blob, offset)[0]
 
-def verify_signature(data, start, size):
+def verify_signature(data, start, size, expected=None):
+    expected = EXPECTED_ENTITLEMENTS if expected is None else expected
     assert start >= 32 and size >= 12 and start+size <= len(data), 'bad signature range'
     raw=data[start:start+size]
     assert u32(raw,0)==0xfade0cc0, 'missing embedded signature'
@@ -29,8 +38,8 @@ def verify_signature(data, start, size):
         spans.append((offset,end));blobs[slot]=raw[offset:end]
     assert 5 in blobs and u32(blobs[5],0)==0xfade7171, 'tool lacks signed XML entitlements'
     rights=plistlib.loads(blobs[5][8:].rstrip(b'\0'))
-    assert isinstance(rights,dict) and set(rights)==set(EXPECTED_ENTITLEMENTS), 'unexpected/missing RootHide permissions'
-    assert all(rights[key] is True for key in EXPECTED_ENTITLEMENTS), 'RootHide permission is not true'
+    assert isinstance(rights,dict) and set(rights)==set(expected), 'unexpected/missing RootHide permissions'
+    assert all(rights[key] is True for key in expected), 'RootHide permission is not true'
     directories=[]
     for slot,cd in blobs.items():
         if u32(cd,0)!=0xfade0c02: continue
@@ -53,7 +62,7 @@ def verify_signature(data, start, size):
     assert directories and any(d['slot']==0 for d in directories), 'missing primary CodeDirectory'
     return {'entitlements':rights,'directories':directories}
 
-def verify_tool(data, scheme='roothide'):
+def verify_tool(data, scheme='roothide', expected=None):
     assert scheme in ('rootless','roothide'), 'unsupported scheme'
     assert data[:4]==b'\xca\xfe\xba\xbe' and u32(data,4)==2, 'expected dual-architecture tool'
     result=[]; spans=[]
@@ -76,7 +85,7 @@ def verify_tool(data, scheme='roothide'):
                 deps.append(b[begin:end].decode())
             if cmd==0x1d:
                 sigstart,sigsize=struct.unpack_from('<II',b,pos+8)
-                signatures.append(verify_signature(b,sigstart,sigsize))
+                signatures.append(verify_signature(b,sigstart,sigsize,expected))
             pos+=length
         assert pos==32+cmdsize and len(signatures)==1, 'missing/duplicate code signature'
         if scheme=='roothide':

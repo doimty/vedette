@@ -2,6 +2,19 @@
 set -u
 # Best effort: a reboot or process exit restores kernel nice automatically.
 # Never delete the journal here; diagnostics remain available after removal.
+# 1.2.0: the engine daemon must still be running while restoration is
+# requested below; it is unloaded afterwards (and before an upgrade).
+engine_job() {
+    echo /var/jb/Library/LaunchDaemons/com.doimty.vedetted.plist
+}
+unload_engine() {
+    job="$(engine_job)"
+    if [ -n "$job" ] && [ -f "$job" ]; then
+        launchctl unload "$job" >/dev/null 2>&1 || launchctl bootout system/com.doimty.vedetted >/dev/null 2>&1 || true
+    else
+        launchctl remove com.doimty.vedetted >/dev/null 2>&1 || true
+    fi
+}
 continue_after_nice_failure() {
     echo "Vedette: nice restoration/control failed (errno=$1); continuing package removal." >&2
 }
@@ -14,6 +27,10 @@ case "${1:-}" in
             "$ctl" resource-restore-for-removal || echo "Vedette: resource restoration failed (errno=$?); records retained until process exit/reboot or reinstall." >&2
             "$ctl" restore-for-removal || continue_after_nice_failure "$?"
         fi
+        unload_engine
+        ;;
+    upgrade)
+        unload_engine
         ;;
 esac
 exit 0

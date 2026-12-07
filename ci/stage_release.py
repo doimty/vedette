@@ -13,10 +13,14 @@ def stage_release(stage,scheme):
     stage=Path(stage).resolve()
     if stage==Path('/') or not (stage/'usr/libexec/vedette-nicectl').is_file():
         raise ValueError('unexpected staging directory or missing control tool')
+    if not (stage/'usr/libexec/vedetted').is_file():
+        raise ValueError('missing engine daemon')
+    job=stage/'Library/LaunchDaemons/com.doimty.vedetted.plist'
+    if not job.is_file() or job.is_symlink(): raise ValueError('missing/unsafe engine launch job')
     control=stage/'DEBIAN/control'
     if not control.is_file() or control.is_symlink(): raise ValueError('missing/unsafe staged control')
     text=control.read_text();fields=dict(line.split(':',1) for line in text.splitlines() if ':' in line)
-    if fields.get('Package','').strip()!='com.doimty.vedette' or fields.get('Version','').strip()!='1.1.15-1':
+    if fields.get('Package','').strip()!='com.doimty.vedette' or fields.get('Version','').strip()!='1.2.0':
         raise ValueError('wrong staged package/version')
     if fields.get('Architecture','').strip()!=ARCH[scheme]: raise ValueError('staged scheme/architecture mismatch')
     old='Depends: firmware (>= 15.0), roothide, preferenceloader, mobilesubstrate (>= 0.9.5000), com.opa334.altlist'
@@ -29,6 +33,12 @@ def stage_release(stage,scheme):
             shutil.copyfile(ROOT/'layout-rootless/DEBIAN'/name,target)
             os.chmod(target,0o755)
         control.write_text(text)
+        # RootHide's launchctl resolves the jbroot-relative program path;
+        # rootless launchd needs the fixed /var/jb path spelled out.
+        program='<string>/usr/libexec/vedetted</string>'
+        body=job.read_text()
+        if body.count(program)!=1: raise ValueError('unexpected engine launch job')
+        job.write_text(body.replace(program,'<string>/var/jb/usr/libexec/vedetted</string>',1))
     print('Staged '+scheme+' metadata; original recovery gates remain required.')
 
 if __name__=='__main__':

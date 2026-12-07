@@ -33,7 +33,34 @@ else
     echo 'Vedette: cannot resolve nice control path; continuing package configuration.' >&2
 fi
 
+# 1.2.0: the policy engine runs in the root launch daemon vedetted. Loading is
+# advisory for dpkg (never leave the package half-configured), but a failure
+# is reported loudly: without the daemon no rule is applied.
+engine_job() {
+    if [ -f /Library/LaunchDaemons/com.doimty.vedetted.plist ] && [ -x /usr/libexec/vedetted ]; then
+        echo /Library/LaunchDaemons/com.doimty.vedetted.plist
+    elif command -v jbroot >/dev/null 2>&1; then
+        echo "$(jbroot)/Library/LaunchDaemons/com.doimty.vedetted.plist"
+    fi
+}
+load_engine() {
+    job="$(engine_job)"
+    if [ -z "$job" ] || [ ! -f "$job" ]; then
+        echo 'Vedette: engine launch job missing; rules will not be applied.' >&2
+        return 0
+    fi
+    launchctl unload "$job" >/dev/null 2>&1 || true
+    launchctl load -w "$job" || launchctl bootstrap system "$job" || true
+    if launchctl list com.doimty.vedetted >/dev/null 2>&1; then
+        echo 'Vedette: engine daemon com.doimty.vedetted loaded.'
+    else
+        echo 'Vedette: engine daemon com.doimty.vedetted did not load; reboot userspace or run launchctl load manually.' >&2
+    fi
+}
+# Stop any pre-1.2.0 engine inside runningboardd and load the new forwarder
+# BEFORE the daemon starts, so two engines never write the journals at once.
 echo "Killing runningboardd..."
 killall -9 runningboardd || true
+load_engine
 
 exit 0

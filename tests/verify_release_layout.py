@@ -3,9 +3,9 @@
 from pathlib import Path,PurePosixPath
 import hashlib,io,json,plistlib,subprocess,sys,tarfile,tempfile
 from inspect_release_macho import inspect
-from verify_nice_tool import verify_tool
+from verify_nice_tool import verify_tool, VEDETTED_ENTITLEMENTS
 ROOT=Path(__file__).resolve().parents[1]
-VERSION='1.1.15-1'
+VERSION='1.2.0'
 DESCRIPTION='按应用与守护进程独立管理 CPU 限制和 nice 调度优先级，支持内存上限及回收优先级规则'
 
 def read_archive(deb,area):
@@ -38,21 +38,30 @@ def verify(deb,scheme):
     assert all(n.startswith(prefix) for n in files) if prefix else not any(n.startswith('var/jb/') for n in files)
     tool=prefix+'usr/libexec/vedette-nicectl'
     assert meta[tool]['mode']=='0o755'
+    daemon=prefix+'usr/libexec/vedetted'
+    assert meta[daemon]['mode']=='0o755'
+    job=plistlib.loads(files[prefix+'Library/LaunchDaemons/com.doimty.vedetted.plist'])
+    assert job['Label']=='com.doimty.vedetted' and job['UserName']=='root'
+    assert job['ProgramArguments']==[('/var/jb' if scheme=='rootless' else '')+'/usr/libexec/vedetted']
+    assert job['RunAtLoad'] is True and job['KeepAlive'] is True
     for hook in ('postinst','prerm','postrm'):
         folder='layout-rootless' if scheme=='rootless' and hook!='postrm' else 'layout'
         assert control[hook]==(ROOT/folder/'DEBIAN'/hook).read_bytes(),hook
         assert control_meta[hook]['mode']=='0o755'
     assert plistlib.loads(files[prefix+'Library/MobileSubstrate/DynamicLibraries/Vedette.plist'])=={'Filter':{'Bundles':['com.apple.Security']}}
-    names=['Library/MobileSubstrate/DynamicLibraries/Vedette.dylib','Library/PreferenceBundles/VedettePrefs.bundle/VedettePrefs','usr/libexec/vedette-nicectl']
+    names=['Library/MobileSubstrate/DynamicLibraries/Vedette.dylib','Library/PreferenceBundles/VedettePrefs.bundle/VedettePrefs','usr/libexec/vedette-nicectl','usr/libexec/vedetted']
     info={}
     with tempfile.TemporaryDirectory() as td:
         for name in names:
             data=files[prefix+name];p=Path(td)/Path(name).name;p.write_bytes(data)
             info[name]=inspect(p,scheme)
     permissions=verify_tool(files[tool],scheme)
+    verify_tool(files[daemon],scheme,VEDETTED_ENTITLEMENTS)
+    engine=files[daemon]
+    assert b'VDTProbeRecordImpl' not in engine,'Release diagnostic emitter present'
     assert b'VDTProbeRecordImpl' not in files[prefix+names[0]],'Release diagnostic emitter present'
     system_path=b'/System/Library/CoreServices/SpringBoard.app/SpringBoard'
-    assert system_path in files[prefix+names[0]],'missing strict system resolver in runtime'
+    assert system_path in engine,'missing strict system resolver in engine'
     assert system_path in files[prefix+names[1]],'missing system list entry in preferences'
     return {'scheme':scheme,'version':VERSION,'package':deb.name,'sha256':hashlib.sha256(deb.read_bytes()).hexdigest(),
         'bytes':deb.stat().st_size,'control':fields,'mach_o':info,'tool_signing':permissions,
@@ -62,4 +71,4 @@ if __name__=='__main__':
     if len(sys.argv) not in (3,4):raise SystemExit('usage: verify_release_layout.py <deb> <scheme> [report.json]')
     result=verify(sys.argv[1],sys.argv[2])
     if len(sys.argv)==4:Path(sys.argv[3]).write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n')
-    print('Stable package verified: '+result['scheme']+' '+result['version']+'; layouts, dependencies, hooks, six signed slices passed')
+    print('Stable package verified: '+result['scheme']+' '+result['version']+'; layouts, dependencies, hooks, eight signed slices passed')

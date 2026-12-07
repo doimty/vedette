@@ -57,7 +57,7 @@ def inspect(path, scheme='roothide'):
         assert cpu==0x100000c and (sub&0xffffff) in (0,2) and offset+size<=len(data)
         b=data[offset:offset+size]
         magic,c,s,kind,n,cmdsize,flags,reserved=struct.unpack_from('<8I',b)
-        expected_kind=(2,) if path.name=='vedette-nicectl' else (6,8)
+        expected_kind=(2,) if path.name in ('vedette-nicectl','vedetted') else (6,8)
         assert magic==0xfeedfacf and c==cpu and s==sub and kind in expected_kind
         pos=32;commands=[];deps=[];ids=[];rpaths=[];versions=[];sig=None;symbols=[];uuid=None
         for _ in range(n):
@@ -96,7 +96,12 @@ def inspect(path, scheme='roothide'):
             assert '/var/jb/usr/lib' in rpaths, 'missing rootless runtime search path'
         if path.name=='Vedette.dylib':
             assert ids==(['@rpath/Vedette.dylib'] if scheme=='rootless' else ['@loader_path/.jbroot/Library/MobileSubstrate/DynamicLibraries/Vedette.dylib'])
-            assert {'_getpriority','_setpriority'}<=set(symbols)
+            # 1.2.0: the injected dylib only forwards events; no policy syscalls.
+            assert '_setpriority' not in symbols and '_getpriority' not in symbols
+            assert '_memorystatus_control' not in symbols
+        elif path.name=='vedetted':
+            assert not ids
+            assert {'_getpriority','_setpriority','_memorystatus_control'}<=set(symbols)
         elif path.name=='VedettePrefs':
             assert ids==[('/var/jb' if scheme=='rootless' else '')+'/Library/PreferenceBundles/VedettePrefs.bundle/VedettePrefs']
             assert '@rpath/AltList.framework/AltList' in deps and '@loader_path/../../Frameworks' in rpaths

@@ -18,11 +18,13 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = Vedette
 
-Vedette_FILES = $(wildcard *.xm) $(wildcard *.mm) $(wildcard *.c)
+# 1.2.0: the injected dylib is only the event forwarder. The policy engine is
+# built into the vedetted launch daemon (vedetted/Makefile).
+Vedette_FILES = Vedette.xm
 Vedette_CFLAGS = -fobjc-arc -I$(THEOS_PROJECT_DIR)
 
 include $(THEOS_MAKE_PATH)/tweak.mk
-SUBPROJECTS += vedetteprefs nicectl
+SUBPROJECTS += vedetteprefs nicectl vedetted
 include $(THEOS_MAKE_PATH)/aggregate.mk
 
 before-package::
