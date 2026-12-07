@@ -27,6 +27,7 @@
 @interface VDTRootListController () <UIDocumentPickerDelegate> {
     PSSpecifier *_headerSpecifier;
     PSSpecifier *_exportSpecifier;
+    PSSpecifier *_enabledGroupSpecifier;
 }
 @end
 
@@ -51,17 +52,56 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
     return recognized;
 }
 
-// One-line engine liveness from vedetted's heartbeat (notify state = UNIX time
-// of its last drift tick). Read when the page is built; never polled.
-static NSString *VDTEngineStatusLine(Class owner) {
-    int token = NOTIFY_TOKEN_INVALID; uint64_t beat = 0;
-    if (notify_register_check(VDT_ENGINE_HEARTBEAT_NN, &token) == NOTIFY_STATUS_OK) {
-        if (notify_get_state(token, &beat) != NOTIFY_STATUS_OK) beat = 0;
+// One-line engine status from vedetted's heartbeat (notify state = UNIX time
+// of its last 30 s tick) and its startup diagnostic (VDTEngine.h layout).
+// Read when the page is built and again on every appearance; never polled.
+static BOOL VDTNotifyState(const char *name, uint64_t *value) {
+    int token = NOTIFY_TOKEN_INVALID; uint64_t state = 0;
+    BOOL ok = NO;
+    if (notify_register_check(name, &token) == NOTIFY_STATUS_OK) {
+        ok = notify_get_state(token, &state) == NOTIFY_STATUS_OK;
         notify_cancel(token);
     }
-    uint64_t now = (uint64_t)time(NULL);
-    BOOL alive = beat > 0 && now + 5 >= beat && now - beat <= VDT_ENGINE_HEARTBEAT_STALE_SECONDS;
-    return VDTLoc(owner, alive ? @"Engine: running" : @"Engine: not responding (vedetted)");
+    *value = ok ? state : 0;
+    return ok;
+}
+
+static NSString *VDTEngineStatusLine(Class owner) {
+    uint64_t beat = 0, diagnostic = 0;
+    VDTNotifyState(VDT_ENGINE_HEARTBEAT_NN, &beat);
+    VDTNotifyState(VDT_ENGINE_DIAGNOSTIC_NN, &diagnostic);
+    // Signed ages: a beat a few seconds ahead of this clock must not wrap
+    // around to a huge unsigned age and read as "not responding".
+    int64_t now = (int64_t)time(NULL);
+    int64_t age = beat > 0 && beat < (uint64_t)INT64_MAX ? now - (int64_t)beat : INT64_MAX;
+    BOOL alive = age >= -5 && age <= VDT_ENGINE_HEARTBEAT_STALE_SECONDS;
+    BOOL diagnosed = diagnostic != 0 && VDTEngineDiagnosticVersion(diagnostic) == VDT_ENGINE_DIAGNOSTIC_VERSION;
+    int64_t diagnosticAge = (int64_t)(uint32_t)now - (int64_t)VDTEngineDiagnosticTime(diagnostic);
+    BOOL fresh = diagnosed && diagnosticAge >= -5 && diagnosticAge <= VDT_ENGINE_HEARTBEAT_STALE_SECONDS;
+    uint32_t state = fresh ? VDTEngineDiagnosticStateOf(diagnostic) : VDTEngineDiagnosticNone;
+    if (state == VDTEngineDiagnosticNeedsRoot)
+        return [NSString stringWithFormat:VDTLoc(owner, @"Engine: needs root (running as uid %@)"),
+                @(VDTEngineDiagnosticEuid(diagnostic))];
+    if (!alive) return VDTLoc(owner, @"Engine: not responding (vedetted)");
+    switch (state) {
+        case VDTEngineDiagnosticChildSupervisor:
+            return VDTLoc(owner, @"Engine: running (child-supervisor mode)");
+        case VDTEngineDiagnosticLowLimit: {
+            uint32_t mb = VDTEngineDiagnosticLimitMB(diagnostic);
+            return mb ? [NSString stringWithFormat:VDTLoc(owner, @"Engine: running, memory limit still %@ MB (may be killed by jetsam)"), @(mb)]
+                      : VDTLoc(owner, @"Engine: running, memory limit unknown");
+        }
+        case VDTEngineDiagnosticLimitUnknown:
+            return VDTLoc(owner, @"Engine: running, memory limit unknown");
+        default:
+            return VDTLoc(owner, @"Engine: running");
+    }
+}
+
+static NSString *VDTEnabledFooter(Class owner) {
+    return [NSString stringWithFormat:@"%@\n%@",
+        VDTLoc(owner, @"Only individually enabled rules are applied. Turning this off keeps your saved rules."),
+        VDTEngineStatusLine(owner)];
 }
 
 // Same predicate the export action uses: an empty or missing file has nothing to export.
@@ -93,9 +133,8 @@ static BOOL VDTHasSavedRules(void) {
 
         //Tweak
         PSSpecifier *tweakEnabledGroupSpec = [PSSpecifier preferenceSpecifierNamed:@"" target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
-        [tweakEnabledGroupSpec setProperty:[NSString stringWithFormat:@"%@\n%@",
-            VDTLoc(self.class, @"Only individually enabled rules are applied. Turning this off keeps your saved rules."),
-            VDTEngineStatusLine(self.class)] forKey:@"footerText"];
+        [tweakEnabledGroupSpec setProperty:VDTEnabledFooter(self.class) forKey:@"footerText"];
+        _enabledGroupSpecifier = tweakEnabledGroupSpec;
         [rootSpecifiers addObject:tweakEnabledGroupSpec];
 
         PSSpecifier *tweakEnabledSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Enable Vedette") target:self set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:) detail:nil cell:PSSwitchCell edit:nil];
@@ -202,6 +241,13 @@ static BOOL VDTHasSavedRules(void) {
     if (_exportSpecifier && ![[_exportSpecifier propertyForKey:@"enabled"] isEqual:hasRules]) {
         [_exportSpecifier setProperty:hasRules forKey:@"enabled"];
         [self reloadSpecifier:_exportSpecifier animated:NO];
+    }
+    // The engine may have started, stopped or changed mode since the footer
+    // was built: refresh only its text, never the layout.
+    NSString *footer = VDTEnabledFooter(self.class);
+    if (_enabledGroupSpecifier && ![[_enabledGroupSpecifier propertyForKey:@"footerText"] isEqual:footer]) {
+        [_enabledGroupSpecifier setProperty:footer forKey:@"footerText"];
+        [self reloadSpecifier:_enabledGroupSpecifier animated:NO];
     }
 }
 

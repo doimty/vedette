@@ -59,12 +59,14 @@ applied once at launch or on a settings change and never checked again.
 | Boot token | `kern.boottime` (moves when the clock is set) | `kern.bootsessionuuid`; a ≤1.1.15 journal from **this** boot is migrated once; legacy receipts are still accepted |
 | RunningBoard re-banding | not observed | forwarder → re-apply resource and nice rules for that pid |
 | Processes that never report | only seen when something else triggered a scan | first RunningBoard state change, plus the 120 s catch-up scan |
-| Engine liveness | none | heartbeat (notify state) + status line on the root settings page |
+| Engine liveness | none | 30 s heartbeat (notify state, pure timestamp) + `engine-diagnostic.v1` + status line on the root settings page |
 | Protected targets | partly by name | launchd, runningboardd, vedetted, Settings: checked in the target resolvers, the CPU identity callback, nice `protectedRule` and the resource backend |
 
 ### Drift check (every 30 s; hidden pref `engineDriftInterval`, 10–600)
 
-* Updates the heartbeat state.
+* No longer publishes the heartbeat: that has its own fixed 30 s timer, so a
+  long `engineDriftInterval` (up to 600 s) can no longer make a healthy
+  engine look "not responding" against the 90 s staleness threshold.
 * Nice: `vdt_nice_verify_managed()` re-runs the transition for each
   journal-backed instance whose rule is still enabled. That costs the
   identity check plus `getpriority`; it writes only if the value moved. An
@@ -101,6 +103,82 @@ The resource journal handles memory/jetsam restoration (cause 7):
 The CPU retire pass only retires CPU, and a comment there now says so.
 Existing native tests cover rule deletion → restore.
 
+## Identity and memory limit (startup, `vedetted/main.mm`)
+
+**Why 6 MB.** launchd gives every daemon-category job a 6 MB active/inactive
+memory limit (`launchctl print system/<label>` shows `jetsamproperties
+category = daemon`, 6/6 MB). This happens in the system domain; it is not
+caused by the job landing in `user/501`. The two questions are checked
+separately: identity in-process, domain only from outside with
+`launchctl print`.
+
+Startup order:
+1. `start:` line (pid, ppid, uid, euid, pgid, role, version, time) and a
+   `domain: evidence … result=unknown(non-authoritative)` line (ppid,
+   `XPC_SERVICE_NAME`; hints only).
+2. **Identity.** If uid or euid is not 0: `identity: … root-required
+   engine=disabled`. The daemon stays resident in diagnostics-only mode
+   (no engine, no journal writes, no exit-78 restart loop) and publishes
+   `NeedsRoot` every 30 s, so Settings shows "needs root (uid N)".
+3. **Memory limit** (`VDTSelfLimit.c`, host-tested in
+   `tests/test_self_limit.c`):
+   * GET 8 reads both tiers (`phase=before`).
+   * Both ≥ 64 MB → `route=existing`, nothing written (a higher launchd
+     limit is never lowered).
+   * Otherwise only the tier(s) below 64 MB are set to 512 MB with **SET 7**
+     (never command 6, which overwrites both tiers as fatal). The other
+     tier's value and every attribute bit are written back unchanged.
+   * GET 8 again (`phase=after`) checks **both** tiers → `route=raised
+     verified=yes`.
+   * A failed GET, a value ≤ 0 or an unknown attribute bit is
+     `limits=unknown`, never success. Root alone passes the kernel's first
+     check (`issuser || entitlement`), so a successful SET does not prove the
+     entitlement path; MACF can still refuse.
+4. **Supervised worker** when the limit is not verified (`route=failed` or
+   unknown): the daemon re-spawns its own binary as
+   `vedetted --vedetted-worker <ppid>` and runs the engine there (the
+   device-proven `sh -c '… & wait'` method, done properly):
+   * TERM/INT/HUP handlers installed and the signals blocked **before**
+     `posix_spawn`; the worker gets an empty mask and default dispositions.
+     No `setpgid`/`setsid`: the worker stays in the job's process group, and
+     the plist never sets `AbandonProcessGroup`.
+   * The parent waits on a kqueue (worker `NOTE_EXIT` + `EVFILT_SIGNAL`),
+     forwards TERM/INT/HUP, escalates TERM to KILL after 5 s, reads the
+     status only when `waitpid` returned the worker, never restarts it
+     (launchd's KeepAlive/ThrottleInterval decide) and exits the same way:
+     a received or fatal signal is re-raised with its default disposition.
+   * The worker watches the parent with kqueue `EVFILT_PROC/NOTE_EXIT`
+     (iOS has no PDEATHSIG), re-checks `getppid()` after registering, runs
+     its own GET 8 / raise / GET 8 and reads its jetsam band (GET 1), then
+     logs `worker: ready pid=… band=… active=… inactive=… singleton=acquired`.
+5. If both paths fail, the engine **runs anyway** and says so
+   (`route=failed engine=running-anyway`, Settings: "memory limit still N MB
+   (may be killed by jetsam)"). Disabling it would be a regression whenever
+   the engine fits under 6 MB.
+6. **Singleton.** The process that runs the engine (daemon or worker) holds
+   `flock(LOCK_EX|LOCK_NB)` on `jbroot(/var/tmp/com.doimty.vedette.engine)/engine.lock`
+   (root 0700 dir, 0600 file, `O_NOFOLLOW|O_CLOEXEC`, owner/type/link checks,
+   never unlinked; the holder's pid is written into it). It retries for
+   ~30 s, then logs `singleton: busy holder=<pid>` and exits 0 for launchd
+   to throttle. Two engines would overwrite each other's restore journals.
+
+### Log
+
+`StandardErrorPath`/`StandardOutPath` = `/var/mobile/Library/Logs/vedetted.log`
+(RootHide shell: `/rootfs/var/mobile/Library/Logs/vedetted.log`). vedetted
+writes one fixed-format line per decision, never per tick; launchd does not
+rotate the file, so postinst keeps one previous generation (`.1`) once it
+passes 1 MB.
+
+### Diagnostic notification
+
+`com.doimty.vedette.engine-diagnostic.v1` (layout in `VDTEngine.h`): time
+(low 32 bits), euid, state (running / child-supervisor / low-limit /
+limit-unknown / needs-root), last active limit in MB, version. The heartbeat
+stays a pure timestamp. Settings reads both on build and on every
+`viewWillAppear`, with signed age arithmetic (a beat a few seconds ahead of
+the clock no longer underflows into "not responding").
+
 ## Packaging
 
 * Theos tool subproject `vedetted/`, signed with `vedetted/Entitlements.plist`:
@@ -122,11 +200,17 @@ Existing native tests cover rule deletion → restore.
   2. `nicectl resource-resume` / `resume`.
   3. `killall -9 runningboardd` (stops any 1.1.x engine and loads the
      forwarder).
-  4. `launchctl unload` + `load -w` of the job (`bootstrap system` as a
-     fallback), then `launchctl list com.doimty.vedetted` to report the result.
+  4. Pre-create `/var/mobile/Library/Logs/vedetted.log` (rotating a >1 MB
+     file to `.1`), boot out any running instance and wait for its pids,
+     then `launchctl bootstrap system <job>` (legacy `load -w` only as the
+     fallback) and confirm a pid with
+     `launchctl print system/com.doimty.vedetted`.
 * `prerm remove`: `nicectl resource-restore-for-removal` and
-  `restore-for-removal` while the engine still runs, then unload the job.
-  `prerm upgrade` only unloads it.
+  `restore-for-removal` while the engine still runs, then
+  `launchctl bootout system/com.doimty.vedetted` (`unload` as fallback) and
+  wait up to 10 s for the job pid and the lock-file pid to exit; a pid still
+  alive is SIGKILLed only when `ps` confirms it is vedetted.
+  `prerm upgrade` only does the bootout and wait.
 * Version 1.2.0. CI verifies:
   * the daemon binary (both slices, signed entitlements);
   * the launch job and its per-scheme program path;
@@ -203,6 +287,28 @@ Run as root (`sudo -i` in NewTerm/SSH). `pid` stands for the target process id.
 7. **Uninstall restore.** `dpkg -r com.doimty.vedette`. Then
    `launchctl list | grep vedetted` prints nothing, and the nice of managed
    processes is back to its original value.
+
+### Startup fix check (identity / memory limit)
+
+Log: RootHide `/rootfs/var/mobile/Library/Logs/vedetted.log` (rootless:
+`/var/mobile/Library/Logs/vedetted.log`).
+```sh
+launchctl print system/com.doimty.vedetted | grep -E 'state|pid|last exit|jetsam|memory'
+launchctl print user/501/com.doimty.vedetted 2>&1 | head -3   # expect: not found
+tail -n 40 /rootfs/var/mobile/Library/Logs/vedetted.log
+```
+* `start: … uid=0 euid=0` then `memlimit: phase=before … active=6 … inactive=6`.
+* Good: `memlimit: route=raise cmd=7 … rc=0`, `phase=after … active=512 …
+  inactive=512`, `route=raised verified=yes`; Settings: "Engine: running".
+* Fallback: `supervisor: route=child parent_pid=… child_pid=…` then
+  `worker: ready … singleton=acquired`; Settings: "running (child-supervisor mode)".
+* Bad: `route=failed … engine=running-anyway` (Settings: "memory limit still
+  6 MB"), `identity: uid=501 … engine=disabled` (Settings: "needs root"), or
+  `limits=unknown` (readback failed: **not** "still 6 MB").
+* `launchctl print` keeps showing launchd's configured 6 MB even after a
+  successful raise; the `phase=after` line is the effective value.
+* Jetsam kills show as `last exit reason = JETSAM_REASON_MEMORY_PERPROCESSLIMIT`
+  plus repeated `start:` lines.
 
 ## Known risks / unverified
 

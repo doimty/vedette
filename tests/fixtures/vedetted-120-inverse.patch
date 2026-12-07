@@ -1293,21 +1293,44 @@ index 17d2277..ea194fd 100644
      }
  }
 diff --git a/ci/run_host_tests.sh b/ci/run_host_tests.sh
-index c9d69e6..5654786 100644
+index c9d69e6..21e7dc8 100644
 --- a/ci/run_host_tests.sh
 +++ b/ci/run_host_tests.sh
-@@ -40,3 +40,6 @@ python3 -B tests/test_comfort_projection.py
+@@ -40,3 +40,7 @@ python3 -B tests/test_comfort_projection.py
  python3 -B tests/test_resource_writeback_contracts.py
  sudo python3 -B tests/test_resource_runtime_native.py --require-native
  sudo python3 -B tests/test_receipt_boot_native.py --require-native
 +# 1.2.0 engine daemon: outermost delta layer + engine/forwarder/packaging contracts.
 +python3 -B tests/test_vedetted_delta.py
 +python3 -B tests/test_vedetted_engine.py
++python3 -B tests/test_self_limit.py
 diff --git a/ci/stage_release.py b/ci/stage_release.py
-index 9e1733d..aadfdde 100644
+index 9e1733d..c74096e 100644
 --- a/ci/stage_release.py
 +++ b/ci/stage_release.py
-@@ -13,10 +13,14 @@ def stage_release(stage,scheme):
+@@ -4,19 +4,36 @@ Pinned Theos wraps the install prefix after before-package, so staging paths
+ are unprefixed here even for rootless. DEBIAN/control is already generated.
+ """
+ from pathlib import Path
+-import argparse, os, shutil
++import argparse, os, plistlib, shutil
+ ROOT=Path(__file__).resolve().parents[1]
+ ARCH={'roothide':'iphoneos-arm64e','rootless':'iphoneos-arm64'}
+ 
++ENGINE_LOG='/var/mobile/Library/Logs/vedetted.log'
++
++def check_engine_job(job):
++    """The launch job must log to the device-visible file (launchd does not
++    rotate it; vedetted writes only on state changes), keep the supervised
++    worker in launchd's process group and stay KeepAlive."""
++    if not isinstance(job,dict) or job.get('Label')!='com.doimty.vedetted': raise ValueError('wrong engine job label')
++    if job.get('StandardErrorPath')!=ENGINE_LOG or job.get('StandardOutPath')!=ENGINE_LOG:
++        raise ValueError('engine job must log to '+ENGINE_LOG)
++    if 'AbandonProcessGroup' in job: raise ValueError('engine job must not set AbandonProcessGroup')
++    if job.get('KeepAlive') is not True or job.get('UserName')!='root': raise ValueError('engine job must be a root KeepAlive job')
++
+ def stage_release(stage,scheme):
+     if scheme not in ARCH: raise ValueError('unsupported package scheme')
      stage=Path(stage).resolve()
      if stage==Path('/') or not (stage/'usr/libexec/vedette-nicectl').is_file():
          raise ValueError('unexpected staging directory or missing control tool')
@@ -1315,6 +1338,7 @@ index 9e1733d..aadfdde 100644
 +        raise ValueError('missing engine daemon')
 +    job=stage/'Library/LaunchDaemons/com.doimty.vedetted.plist'
 +    if not job.is_file() or job.is_symlink(): raise ValueError('missing/unsafe engine launch job')
++    check_engine_job(plistlib.loads(job.read_bytes()))
      control=stage/'DEBIAN/control'
      if not control.is_file() or control.is_symlink(): raise ValueError('missing/unsafe staged control')
      text=control.read_text();fields=dict(line.split(':',1) for line in text.splitlines() if ':' in line)
@@ -1323,7 +1347,7 @@ index 9e1733d..aadfdde 100644
          raise ValueError('wrong staged package/version')
      if fields.get('Architecture','').strip()!=ARCH[scheme]: raise ValueError('staged scheme/architecture mismatch')
      old='Depends: firmware (>= 15.0), roothide, preferenceloader, mobilesubstrate (>= 0.9.5000), com.opa334.altlist'
-@@ -29,6 +33,12 @@ def stage_release(stage,scheme):
+@@ -29,6 +46,12 @@ def stage_release(stage,scheme):
              shutil.copyfile(ROOT/'layout-rootless/DEBIAN'/name,target)
              os.chmod(target,0o755)
          control.write_text(text)
@@ -1349,10 +1373,10 @@ index cbd1b4c..028ed56 100644
  Description: 按应用与守护进程独立管理 CPU 限制和 nice 调度优先级，支持内存上限及回收优先级规则
  Conflicts: com.udevs.vedette
 diff --git a/layout-rootless/DEBIAN/postinst b/layout-rootless/DEBIAN/postinst
-index 9a9b743..0085936 100755
+index 9a9b743..7f6caa1 100755
 --- a/layout-rootless/DEBIAN/postinst
 +++ b/layout-rootless/DEBIAN/postinst
-@@ -27,6 +27,29 @@ else
+@@ -27,6 +27,101 @@ else
      "$ctl" resume || echo "Vedette: nice resume failed (errno=$?); continuing package configuration." >&2
  fi
  
@@ -1362,18 +1386,90 @@ index 9a9b743..0085936 100755
 +engine_job() {
 +    echo /var/jb/Library/LaunchDaemons/com.doimty.vedetted.plist
 +}
++engine_label=system/com.doimty.vedetted
++engine_log=/var/mobile/Library/Logs/vedetted.log
++# PIDs of the running engine: the launchd job's pid plus the pid the engine
++# (or its supervised worker) wrote into its singleton lock file.
++engine_pids() {
++    launchctl print "$engine_label" 2>/dev/null | sed -n 's/^[[:space:]]*pid = \([0-9][0-9]*\).*/\1/p' | head -n 1
++    for lock in /var/jb/var/tmp/com.doimty.vedette.engine/engine.lock /var/tmp/com.doimty.vedette.engine/engine.lock; do
++        if [ -f "$lock" ]; then
++            head -n 1 "$lock" 2>/dev/null | tr -cd '0-9'
++            echo
++        fi
++    done
++}
++# A pid counts as the engine only while it is alive and, where ps exists,
++# still runs vedetted (a stale lock-file pid may have been reused).
++engine_alive() {
++    [ "$1" -gt 1 ] 2>/dev/null && kill -0 "$1" 2>/dev/null || return 1
++    if command -v ps >/dev/null 2>&1; then
++        ps -p "$1" -o comm= 2>/dev/null | grep -q 'vedetted$'
++    fi
++}
++# Wait until every engine pid given has exited. After 10 s, SIGKILL only
++# pids that ps confirms are vedetted; never an unconfirmed pid.
++wait_engine_exit() {
++    waited=0
++    while :; do
++        alive=''
++        for p in $1; do
++            if engine_alive "$p"; then alive="$alive $p"; fi
++        done
++        [ -z "$alive" ] && return 0
++        if [ "$waited" -ge 10 ]; then
++            if command -v ps >/dev/null 2>&1; then
++                echo "Vedette: vedetted still running after 10 s (pid$alive); sending SIGKILL." >&2
++                for p in $alive; do kill -9 "$p" 2>/dev/null || true; done
++            else
++                echo "Vedette: pid$alive still alive after 10 s; not confirmed as vedetted, left running." >&2
++            fi
++            return 0
++        fi
++        sleep 1
++        waited=$((waited + 1))
++    done
++}
++# launchd never rotates StandardErrorPath: keep one previous generation.
++prepare_engine_log() {
++    mkdir -p /var/mobile/Library/Logs >/dev/null 2>&1 || true
++    if [ -f "$engine_log" ] && [ "$(wc -c < "$engine_log" 2>/dev/null || echo 0)" -gt 1048576 ]; then
++        mv -f "$engine_log" "$engine_log.1" >/dev/null 2>&1 || true
++    fi
++    [ -e "$engine_log" ] || : > "$engine_log" 2>/dev/null || true
++    chmod 0644 "$engine_log" >/dev/null 2>&1 || true
++}
++engine_pid() {
++    launchctl print "$engine_label" 2>/dev/null | sed -n 's/^[[:space:]]*pid = \([0-9][0-9]*\).*/\1/p' | head -n 1
++}
 +load_engine() {
 +    job="$(engine_job)"
 +    if [ -z "$job" ] || [ ! -f "$job" ]; then
 +        echo 'Vedette: engine launch job missing; rules will not be applied.' >&2
 +        return 0
 +    fi
-+    launchctl unload "$job" >/dev/null 2>&1 || true
-+    launchctl load -w "$job" || launchctl bootstrap system "$job" || true
-+    if launchctl list com.doimty.vedetted >/dev/null 2>&1; then
-+        echo 'Vedette: engine daemon com.doimty.vedetted loaded.'
++    prepare_engine_log
++    # Stop a previous instance (and its supervised worker) before loading.
++    pids="$(engine_pids)"
++    launchctl bootout "$engine_label" >/dev/null 2>&1 || launchctl unload "$job" >/dev/null 2>&1 || true
++    wait_engine_exit "$pids"
++    # The job belongs to the system domain: bootstrap it there first; the
++    # legacy load -w is only the fallback.
++    if ! launchctl bootstrap system "$job"; then
++        launchctl load -w "$job" || true
++    fi
++    pid=''
++    tries=0
++    while [ "$tries" -lt 5 ]; do
++        pid="$(engine_pid)"
++        [ -n "$pid" ] && break
++        sleep 1
++        tries=$((tries + 1))
++    done
++    if [ -n "$pid" ]; then
++        echo "Vedette: engine daemon com.doimty.vedetted running in the system domain (pid $pid); log: $engine_log"
 +    else
-+        echo 'Vedette: engine daemon com.doimty.vedetted did not load; reboot userspace or run launchctl load manually.' >&2
++        echo "Vedette: engine daemon com.doimty.vedetted has no pid in $engine_label; see $engine_log or run launchctl print $engine_label." >&2
 +    fi
 +}
 +# Stop any pre-1.2.0 engine inside runningboardd and load the new forwarder
@@ -1383,29 +1479,76 @@ index 9a9b743..0085936 100755
 +load_engine
  exit 0
 diff --git a/layout-rootless/DEBIAN/prerm b/layout-rootless/DEBIAN/prerm
-index e698c15..d615b48 100755
+index e698c15..40819f0 100755
 --- a/layout-rootless/DEBIAN/prerm
 +++ b/layout-rootless/DEBIAN/prerm
-@@ -2,6 +2,18 @@
+@@ -2,6 +2,65 @@
  set -u
  # Best effort: a reboot or process exit restores kernel nice automatically.
  # Never delete the journal here; diagnostics remain available after removal.
 +# 1.2.0: the engine daemon must still be running while restoration is
-+# requested below; it is unloaded afterwards (and before an upgrade).
++# requested below; it is booted out of the system domain afterwards (and
++# before an upgrade), and removal waits until every vedetted has exited.
 +engine_job() {
 +    echo /var/jb/Library/LaunchDaemons/com.doimty.vedetted.plist
++}
++engine_label=system/com.doimty.vedetted
++engine_log=/var/mobile/Library/Logs/vedetted.log
++# PIDs of the running engine: the launchd job's pid plus the pid the engine
++# (or its supervised worker) wrote into its singleton lock file.
++engine_pids() {
++    launchctl print "$engine_label" 2>/dev/null | sed -n 's/^[[:space:]]*pid = \([0-9][0-9]*\).*/\1/p' | head -n 1
++    for lock in /var/jb/var/tmp/com.doimty.vedette.engine/engine.lock /var/tmp/com.doimty.vedette.engine/engine.lock; do
++        if [ -f "$lock" ]; then
++            head -n 1 "$lock" 2>/dev/null | tr -cd '0-9'
++            echo
++        fi
++    done
++}
++# A pid counts as the engine only while it is alive and, where ps exists,
++# still runs vedetted (a stale lock-file pid may have been reused).
++engine_alive() {
++    [ "$1" -gt 1 ] 2>/dev/null && kill -0 "$1" 2>/dev/null || return 1
++    if command -v ps >/dev/null 2>&1; then
++        ps -p "$1" -o comm= 2>/dev/null | grep -q 'vedetted$'
++    fi
++}
++# Wait until every engine pid given has exited. After 10 s, SIGKILL only
++# pids that ps confirms are vedetted; never an unconfirmed pid.
++wait_engine_exit() {
++    waited=0
++    while :; do
++        alive=''
++        for p in $1; do
++            if engine_alive "$p"; then alive="$alive $p"; fi
++        done
++        [ -z "$alive" ] && return 0
++        if [ "$waited" -ge 10 ]; then
++            if command -v ps >/dev/null 2>&1; then
++                echo "Vedette: vedetted still running after 10 s (pid$alive); sending SIGKILL." >&2
++                for p in $alive; do kill -9 "$p" 2>/dev/null || true; done
++            else
++                echo "Vedette: pid$alive still alive after 10 s; not confirmed as vedetted, left running." >&2
++            fi
++            return 0
++        fi
++        sleep 1
++        waited=$((waited + 1))
++    done
 +}
 +unload_engine() {
 +    job="$(engine_job)"
 +    # Without the job file there is nothing of ours to unload.
 +    if [ -n "$job" ] && [ -f "$job" ]; then
-+        launchctl unload "$job" >/dev/null 2>&1 || launchctl bootout system/com.doimty.vedetted >/dev/null 2>&1 || true
++        pids="$(engine_pids)"
++        launchctl bootout "$engine_label" >/dev/null 2>&1 || launchctl unload "$job" >/dev/null 2>&1 || true
++        wait_engine_exit "$pids"
 +    fi
 +}
  continue_after_nice_failure() {
      echo "Vedette: nice restoration/control failed (errno=$1); continuing package removal." >&2
  }
-@@ -14,6 +26,10 @@ case "${1:-}" in
+@@ -14,6 +73,10 @@ case "${1:-}" in
              "$ctl" resource-restore-for-removal || echo "Vedette: resource restoration failed (errno=$?); records retained until process exit/reboot or reinstall." >&2
              "$ctl" restore-for-removal || continue_after_nice_failure "$?"
          fi
@@ -1417,10 +1560,10 @@ index e698c15..d615b48 100755
  esac
  exit 0
 diff --git a/layout/DEBIAN/postinst b/layout/DEBIAN/postinst
-index 43d8c84..866e09e 100755
+index 43d8c84..aacd7b3 100755
 --- a/layout/DEBIAN/postinst
 +++ b/layout/DEBIAN/postinst
-@@ -33,7 +33,34 @@ else
+@@ -33,7 +33,109 @@ else
      echo 'Vedette: cannot resolve nice control path; continuing package configuration.' >&2
  fi
  
@@ -1434,18 +1577,93 @@ index 43d8c84..866e09e 100755
 +        echo "$(jbroot)/Library/LaunchDaemons/com.doimty.vedetted.plist"
 +    fi
 +}
++engine_lock_root() {
++    if command -v jbroot >/dev/null 2>&1; then jbroot; fi
++}
++engine_label=system/com.doimty.vedetted
++engine_log=/var/mobile/Library/Logs/vedetted.log
++# PIDs of the running engine: the launchd job's pid plus the pid the engine
++# (or its supervised worker) wrote into its singleton lock file.
++engine_pids() {
++    launchctl print "$engine_label" 2>/dev/null | sed -n 's/^[[:space:]]*pid = \([0-9][0-9]*\).*/\1/p' | head -n 1
++    for lock in "$(engine_lock_root)/var/tmp/com.doimty.vedette.engine/engine.lock"; do
++        if [ -f "$lock" ]; then
++            head -n 1 "$lock" 2>/dev/null | tr -cd '0-9'
++            echo
++        fi
++    done
++}
++# A pid counts as the engine only while it is alive and, where ps exists,
++# still runs vedetted (a stale lock-file pid may have been reused).
++engine_alive() {
++    [ "$1" -gt 1 ] 2>/dev/null && kill -0 "$1" 2>/dev/null || return 1
++    if command -v ps >/dev/null 2>&1; then
++        ps -p "$1" -o comm= 2>/dev/null | grep -q 'vedetted$'
++    fi
++}
++# Wait until every engine pid given has exited. After 10 s, SIGKILL only
++# pids that ps confirms are vedetted; never an unconfirmed pid.
++wait_engine_exit() {
++    waited=0
++    while :; do
++        alive=''
++        for p in $1; do
++            if engine_alive "$p"; then alive="$alive $p"; fi
++        done
++        [ -z "$alive" ] && return 0
++        if [ "$waited" -ge 10 ]; then
++            if command -v ps >/dev/null 2>&1; then
++                echo "Vedette: vedetted still running after 10 s (pid$alive); sending SIGKILL." >&2
++                for p in $alive; do kill -9 "$p" 2>/dev/null || true; done
++            else
++                echo "Vedette: pid$alive still alive after 10 s; not confirmed as vedetted, left running." >&2
++            fi
++            return 0
++        fi
++        sleep 1
++        waited=$((waited + 1))
++    done
++}
++# launchd never rotates StandardErrorPath: keep one previous generation.
++prepare_engine_log() {
++    mkdir -p /var/mobile/Library/Logs >/dev/null 2>&1 || true
++    if [ -f "$engine_log" ] && [ "$(wc -c < "$engine_log" 2>/dev/null || echo 0)" -gt 1048576 ]; then
++        mv -f "$engine_log" "$engine_log.1" >/dev/null 2>&1 || true
++    fi
++    [ -e "$engine_log" ] || : > "$engine_log" 2>/dev/null || true
++    chmod 0644 "$engine_log" >/dev/null 2>&1 || true
++}
++engine_pid() {
++    launchctl print "$engine_label" 2>/dev/null | sed -n 's/^[[:space:]]*pid = \([0-9][0-9]*\).*/\1/p' | head -n 1
++}
 +load_engine() {
 +    job="$(engine_job)"
 +    if [ -z "$job" ] || [ ! -f "$job" ]; then
 +        echo 'Vedette: engine launch job missing; rules will not be applied.' >&2
 +        return 0
 +    fi
-+    launchctl unload "$job" >/dev/null 2>&1 || true
-+    launchctl load -w "$job" || launchctl bootstrap system "$job" || true
-+    if launchctl list com.doimty.vedetted >/dev/null 2>&1; then
-+        echo 'Vedette: engine daemon com.doimty.vedetted loaded.'
++    prepare_engine_log
++    # Stop a previous instance (and its supervised worker) before loading.
++    pids="$(engine_pids)"
++    launchctl bootout "$engine_label" >/dev/null 2>&1 || launchctl unload "$job" >/dev/null 2>&1 || true
++    wait_engine_exit "$pids"
++    # The job belongs to the system domain: bootstrap it there first; the
++    # legacy load -w is only the fallback.
++    if ! launchctl bootstrap system "$job"; then
++        launchctl load -w "$job" || true
++    fi
++    pid=''
++    tries=0
++    while [ "$tries" -lt 5 ]; do
++        pid="$(engine_pid)"
++        [ -n "$pid" ] && break
++        sleep 1
++        tries=$((tries + 1))
++    done
++    if [ -n "$pid" ]; then
++        echo "Vedette: engine daemon com.doimty.vedetted running in the system domain (pid $pid); log: $engine_log"
 +    else
-+        echo 'Vedette: engine daemon com.doimty.vedetted did not load; reboot userspace or run launchctl load manually.' >&2
++        echo "Vedette: engine daemon com.doimty.vedetted has no pid in $engine_label; see $engine_log or run launchctl print $engine_label." >&2
 +    fi
 +}
 +# Stop any pre-1.2.0 engine inside runningboardd and load the new forwarder
@@ -1456,15 +1674,16 @@ index 43d8c84..866e09e 100755
  
  exit 0
 diff --git a/layout/DEBIAN/prerm b/layout/DEBIAN/prerm
-index 0f45af8..0dcead9 100755
+index 0f45af8..f37fce1 100755
 --- a/layout/DEBIAN/prerm
 +++ b/layout/DEBIAN/prerm
-@@ -2,6 +2,22 @@
+@@ -2,6 +2,72 @@
  set -u
  # Best effort: a reboot or process exit restores kernel nice automatically.
  # Never delete the journal here; diagnostics remain available after removal.
 +# 1.2.0: the engine daemon must still be running while restoration is
-+# requested below; it is unloaded afterwards (and before an upgrade).
++# requested below; it is booted out of the system domain afterwards (and
++# before an upgrade), and removal waits until every vedetted has exited.
 +engine_job() {
 +    if [ -f /Library/LaunchDaemons/com.doimty.vedetted.plist ] && [ -x /usr/libexec/vedetted ]; then
 +        echo /Library/LaunchDaemons/com.doimty.vedetted.plist
@@ -1472,17 +1691,66 @@ index 0f45af8..0dcead9 100755
 +        echo "$(jbroot)/Library/LaunchDaemons/com.doimty.vedetted.plist"
 +    fi
 +}
++engine_lock_root() {
++    if command -v jbroot >/dev/null 2>&1; then jbroot; fi
++}
++engine_label=system/com.doimty.vedetted
++engine_log=/var/mobile/Library/Logs/vedetted.log
++# PIDs of the running engine: the launchd job's pid plus the pid the engine
++# (or its supervised worker) wrote into its singleton lock file.
++engine_pids() {
++    launchctl print "$engine_label" 2>/dev/null | sed -n 's/^[[:space:]]*pid = \([0-9][0-9]*\).*/\1/p' | head -n 1
++    for lock in "$(engine_lock_root)/var/tmp/com.doimty.vedette.engine/engine.lock"; do
++        if [ -f "$lock" ]; then
++            head -n 1 "$lock" 2>/dev/null | tr -cd '0-9'
++            echo
++        fi
++    done
++}
++# A pid counts as the engine only while it is alive and, where ps exists,
++# still runs vedetted (a stale lock-file pid may have been reused).
++engine_alive() {
++    [ "$1" -gt 1 ] 2>/dev/null && kill -0 "$1" 2>/dev/null || return 1
++    if command -v ps >/dev/null 2>&1; then
++        ps -p "$1" -o comm= 2>/dev/null | grep -q 'vedetted$'
++    fi
++}
++# Wait until every engine pid given has exited. After 10 s, SIGKILL only
++# pids that ps confirms are vedetted; never an unconfirmed pid.
++wait_engine_exit() {
++    waited=0
++    while :; do
++        alive=''
++        for p in $1; do
++            if engine_alive "$p"; then alive="$alive $p"; fi
++        done
++        [ -z "$alive" ] && return 0
++        if [ "$waited" -ge 10 ]; then
++            if command -v ps >/dev/null 2>&1; then
++                echo "Vedette: vedetted still running after 10 s (pid$alive); sending SIGKILL." >&2
++                for p in $alive; do kill -9 "$p" 2>/dev/null || true; done
++            else
++                echo "Vedette: pid$alive still alive after 10 s; not confirmed as vedetted, left running." >&2
++            fi
++            return 0
++        fi
++        sleep 1
++        waited=$((waited + 1))
++    done
++}
 +unload_engine() {
 +    job="$(engine_job)"
 +    # Without the job file there is nothing of ours to unload.
 +    if [ -n "$job" ] && [ -f "$job" ]; then
-+        launchctl unload "$job" >/dev/null 2>&1 || launchctl bootout system/com.doimty.vedetted >/dev/null 2>&1 || true
++        pids="$(engine_pids)"
++        launchctl bootout "$engine_label" >/dev/null 2>&1 || launchctl unload "$job" >/dev/null 2>&1 || true
++        wait_engine_exit "$pids"
 +    fi
 +}
  continue_after_nice_failure() {
      echo "Vedette: nice restoration/control failed (errno=$1); continuing package removal." >&2
  }
-@@ -18,6 +34,10 @@ case "${1:-}" in
+@@ -18,6 +84,10 @@ case "${1:-}" in
                  "$ctl" restore-for-removal || continue_after_nice_failure "$?"
              fi
          fi
@@ -1494,33 +1762,41 @@ index 0f45af8..0dcead9 100755
  esac
  exit 0
 diff --git a/vedetteprefs/Resources/en.lproj/Localizable.strings b/vedetteprefs/Resources/en.lproj/Localizable.strings
-index 16ade29..edbfd03 100644
+index 16ade29..108942a 100644
 --- a/vedetteprefs/Resources/en.lproj/Localizable.strings
 +++ b/vedetteprefs/Resources/en.lproj/Localizable.strings
-@@ -44,6 +44,8 @@
+@@ -44,6 +44,12 @@
  "OK" = "OK";
  "Ok" = "Ok";
  "Only individually enabled rules are applied. Turning this off keeps your saved rules." = "Only individually enabled rules are applied. Turning this off keeps your saved rules.";
 +"Engine: running" = "Engine: running";
 +"Engine: not responding (vedetted)" = "Engine: not responding (vedetted)";
++"Engine: needs root (running as uid %@)" = "Engine: needs root (running as uid %@)";
++"Engine: running (child-supervisor mode)" = "Engine: running (child-supervisor mode)";
++"Engine: running, memory limit still %@ MB (may be killed by jetsam)" = "Engine: running, memory limit still %@ MB (may be killed by jetsam)";
++"Engine: running, memory limit unknown" = "Engine: running, memory limit unknown";
  "Other" = "Other";
  "Parameters" = "Parameters";
  "Percentage" = "Percentage";
 diff --git a/vedetteprefs/Resources/zh-Hans.lproj/Localizable.strings b/vedetteprefs/Resources/zh-Hans.lproj/Localizable.strings
-index 58e8765..cc7b9da 100644
+index 58e8765..c1837f6 100644
 --- a/vedetteprefs/Resources/zh-Hans.lproj/Localizable.strings
 +++ b/vedetteprefs/Resources/zh-Hans.lproj/Localizable.strings
-@@ -44,6 +44,8 @@
+@@ -44,6 +44,12 @@
  "OK" = "好";
  "Ok" = "好";
  "Only individually enabled rules are applied. Turning this off keeps your saved rules." = "仅应用单独启用的规则。关闭总开关不会删除已保存的配置。";
 +"Engine: running" = "引擎：运行中";
 +"Engine: not responding (vedetted)" = "引擎：无响应（vedetted）";
++"Engine: needs root (running as uid %@)" = "引擎：需要 root（当前 uid %@）";
++"Engine: running (child-supervisor mode)" = "引擎：运行中（监管子进程模式）";
++"Engine: running, memory limit still %@ MB (may be killed by jetsam)" = "引擎：运行中，内存上限仍为 %@ MB（可能被 jetsam 终止）";
++"Engine: running, memory limit unknown" = "引擎：运行中，内存上限未知";
  "Other" = "其他";
  "Parameters" = "参数";
  "Percentage" = "百分比";
 diff --git a/vedetteprefs/VDTRootListController.m b/vedetteprefs/VDTRootListController.m
-index de3391c..ba883b3 100644
+index de3391c..5dc751d 100644
 --- a/vedetteprefs/VDTRootListController.m
 +++ b/vedetteprefs/VDTRootListController.m
 @@ -11,6 +11,9 @@
@@ -1533,34 +1809,94 @@ index de3391c..ba883b3 100644
  
  // Exported backups larger than this are rejected rather than parsed.
  #define VDT_RULES_IMPORT_LIMIT (4 * 1024 * 1024)
-@@ -48,6 +51,19 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
+@@ -24,6 +27,7 @@
+ @interface VDTRootListController () <UIDocumentPickerDelegate> {
+     PSSpecifier *_headerSpecifier;
+     PSSpecifier *_exportSpecifier;
++    PSSpecifier *_enabledGroupSpecifier;
+ }
+ @end
+ 
+@@ -48,6 +52,58 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
      return recognized;
  }
  
-+// One-line engine liveness from vedetted's heartbeat (notify state = UNIX time
-+// of its last drift tick). Read when the page is built; never polled.
-+static NSString *VDTEngineStatusLine(Class owner) {
-+    int token = NOTIFY_TOKEN_INVALID; uint64_t beat = 0;
-+    if (notify_register_check(VDT_ENGINE_HEARTBEAT_NN, &token) == NOTIFY_STATUS_OK) {
-+        if (notify_get_state(token, &beat) != NOTIFY_STATUS_OK) beat = 0;
++// One-line engine status from vedetted's heartbeat (notify state = UNIX time
++// of its last 30 s tick) and its startup diagnostic (VDTEngine.h layout).
++// Read when the page is built and again on every appearance; never polled.
++static BOOL VDTNotifyState(const char *name, uint64_t *value) {
++    int token = NOTIFY_TOKEN_INVALID; uint64_t state = 0;
++    BOOL ok = NO;
++    if (notify_register_check(name, &token) == NOTIFY_STATUS_OK) {
++        ok = notify_get_state(token, &state) == NOTIFY_STATUS_OK;
 +        notify_cancel(token);
 +    }
-+    uint64_t now = (uint64_t)time(NULL);
-+    BOOL alive = beat > 0 && now + 5 >= beat && now - beat <= VDT_ENGINE_HEARTBEAT_STALE_SECONDS;
-+    return VDTLoc(owner, alive ? @"Engine: running" : @"Engine: not responding (vedetted)");
++    *value = ok ? state : 0;
++    return ok;
++}
++
++static NSString *VDTEngineStatusLine(Class owner) {
++    uint64_t beat = 0, diagnostic = 0;
++    VDTNotifyState(VDT_ENGINE_HEARTBEAT_NN, &beat);
++    VDTNotifyState(VDT_ENGINE_DIAGNOSTIC_NN, &diagnostic);
++    // Signed ages: a beat a few seconds ahead of this clock must not wrap
++    // around to a huge unsigned age and read as "not responding".
++    int64_t now = (int64_t)time(NULL);
++    int64_t age = beat > 0 && beat < (uint64_t)INT64_MAX ? now - (int64_t)beat : INT64_MAX;
++    BOOL alive = age >= -5 && age <= VDT_ENGINE_HEARTBEAT_STALE_SECONDS;
++    BOOL diagnosed = diagnostic != 0 && VDTEngineDiagnosticVersion(diagnostic) == VDT_ENGINE_DIAGNOSTIC_VERSION;
++    int64_t diagnosticAge = (int64_t)(uint32_t)now - (int64_t)VDTEngineDiagnosticTime(diagnostic);
++    BOOL fresh = diagnosed && diagnosticAge >= -5 && diagnosticAge <= VDT_ENGINE_HEARTBEAT_STALE_SECONDS;
++    uint32_t state = fresh ? VDTEngineDiagnosticStateOf(diagnostic) : VDTEngineDiagnosticNone;
++    if (state == VDTEngineDiagnosticNeedsRoot)
++        return [NSString stringWithFormat:VDTLoc(owner, @"Engine: needs root (running as uid %@)"),
++                @(VDTEngineDiagnosticEuid(diagnostic))];
++    if (!alive) return VDTLoc(owner, @"Engine: not responding (vedetted)");
++    switch (state) {
++        case VDTEngineDiagnosticChildSupervisor:
++            return VDTLoc(owner, @"Engine: running (child-supervisor mode)");
++        case VDTEngineDiagnosticLowLimit: {
++            uint32_t mb = VDTEngineDiagnosticLimitMB(diagnostic);
++            return mb ? [NSString stringWithFormat:VDTLoc(owner, @"Engine: running, memory limit still %@ MB (may be killed by jetsam)"), @(mb)]
++                      : VDTLoc(owner, @"Engine: running, memory limit unknown");
++        }
++        case VDTEngineDiagnosticLimitUnknown:
++            return VDTLoc(owner, @"Engine: running, memory limit unknown");
++        default:
++            return VDTLoc(owner, @"Engine: running");
++    }
++}
++
++static NSString *VDTEnabledFooter(Class owner) {
++    return [NSString stringWithFormat:@"%@\n%@",
++        VDTLoc(owner, @"Only individually enabled rules are applied. Turning this off keeps your saved rules."),
++        VDTEngineStatusLine(owner)];
 +}
 +
  // Same predicate the export action uses: an empty or missing file has nothing to export.
  static BOOL VDTHasSavedRules(void) {
      id rules = [NSDictionary dictionaryWithContentsOfFile:PREFS_PATH];
-@@ -77,7 +93,9 @@ static BOOL VDTHasSavedRules(void) {
+@@ -77,7 +133,8 @@ static BOOL VDTHasSavedRules(void) {
  
          //Tweak
          PSSpecifier *tweakEnabledGroupSpec = [PSSpecifier preferenceSpecifierNamed:@"" target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
 -        [tweakEnabledGroupSpec setProperty:VDTLoc(self.class, @"Only individually enabled rules are applied. Turning this off keeps your saved rules.") forKey:@"footerText"];
-+        [tweakEnabledGroupSpec setProperty:[NSString stringWithFormat:@"%@\n%@",
-+            VDTLoc(self.class, @"Only individually enabled rules are applied. Turning this off keeps your saved rules."),
-+            VDTEngineStatusLine(self.class)] forKey:@"footerText"];
++        [tweakEnabledGroupSpec setProperty:VDTEnabledFooter(self.class) forKey:@"footerText"];
++        _enabledGroupSpecifier = tweakEnabledGroupSpec;
          [rootSpecifiers addObject:tweakEnabledGroupSpec];
  
          PSSpecifier *tweakEnabledSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Enable Vedette") target:self set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:) detail:nil cell:PSSwitchCell edit:nil];
+@@ -185,6 +242,13 @@ static BOOL VDTHasSavedRules(void) {
+         [_exportSpecifier setProperty:hasRules forKey:@"enabled"];
+         [self reloadSpecifier:_exportSpecifier animated:NO];
+     }
++    // The engine may have started, stopped or changed mode since the footer
++    // was built: refresh only its text, never the layout.
++    NSString *footer = VDTEnabledFooter(self.class);
++    if (_enabledGroupSpecifier && ![[_enabledGroupSpecifier propertyForKey:@"footerText"] isEqual:footer]) {
++        [_enabledGroupSpecifier setProperty:footer forKey:@"footerText"];
++        [self reloadSpecifier:_enabledGroupSpecifier animated:NO];
++    }
+ }
+ 
+ -(void)viewDidLoad {

@@ -33,18 +33,90 @@ fi
 engine_job() {
     echo /var/jb/Library/LaunchDaemons/com.doimty.vedetted.plist
 }
+engine_label=system/com.doimty.vedetted
+engine_log=/var/mobile/Library/Logs/vedetted.log
+# PIDs of the running engine: the launchd job's pid plus the pid the engine
+# (or its supervised worker) wrote into its singleton lock file.
+engine_pids() {
+    launchctl print "$engine_label" 2>/dev/null | sed -n 's/^[[:space:]]*pid = \([0-9][0-9]*\).*/\1/p' | head -n 1
+    for lock in /var/jb/var/tmp/com.doimty.vedette.engine/engine.lock /var/tmp/com.doimty.vedette.engine/engine.lock; do
+        if [ -f "$lock" ]; then
+            head -n 1 "$lock" 2>/dev/null | tr -cd '0-9'
+            echo
+        fi
+    done
+}
+# A pid counts as the engine only while it is alive and, where ps exists,
+# still runs vedetted (a stale lock-file pid may have been reused).
+engine_alive() {
+    [ "$1" -gt 1 ] 2>/dev/null && kill -0 "$1" 2>/dev/null || return 1
+    if command -v ps >/dev/null 2>&1; then
+        ps -p "$1" -o comm= 2>/dev/null | grep -q 'vedetted$'
+    fi
+}
+# Wait until every engine pid given has exited. After 10 s, SIGKILL only
+# pids that ps confirms are vedetted; never an unconfirmed pid.
+wait_engine_exit() {
+    waited=0
+    while :; do
+        alive=''
+        for p in $1; do
+            if engine_alive "$p"; then alive="$alive $p"; fi
+        done
+        [ -z "$alive" ] && return 0
+        if [ "$waited" -ge 10 ]; then
+            if command -v ps >/dev/null 2>&1; then
+                echo "Vedette: vedetted still running after 10 s (pid$alive); sending SIGKILL." >&2
+                for p in $alive; do kill -9 "$p" 2>/dev/null || true; done
+            else
+                echo "Vedette: pid$alive still alive after 10 s; not confirmed as vedetted, left running." >&2
+            fi
+            return 0
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
+}
+# launchd never rotates StandardErrorPath: keep one previous generation.
+prepare_engine_log() {
+    mkdir -p /var/mobile/Library/Logs >/dev/null 2>&1 || true
+    if [ -f "$engine_log" ] && [ "$(wc -c < "$engine_log" 2>/dev/null || echo 0)" -gt 1048576 ]; then
+        mv -f "$engine_log" "$engine_log.1" >/dev/null 2>&1 || true
+    fi
+    [ -e "$engine_log" ] || : > "$engine_log" 2>/dev/null || true
+    chmod 0644 "$engine_log" >/dev/null 2>&1 || true
+}
+engine_pid() {
+    launchctl print "$engine_label" 2>/dev/null | sed -n 's/^[[:space:]]*pid = \([0-9][0-9]*\).*/\1/p' | head -n 1
+}
 load_engine() {
     job="$(engine_job)"
     if [ -z "$job" ] || [ ! -f "$job" ]; then
         echo 'Vedette: engine launch job missing; rules will not be applied.' >&2
         return 0
     fi
-    launchctl unload "$job" >/dev/null 2>&1 || true
-    launchctl load -w "$job" || launchctl bootstrap system "$job" || true
-    if launchctl list com.doimty.vedetted >/dev/null 2>&1; then
-        echo 'Vedette: engine daemon com.doimty.vedetted loaded.'
+    prepare_engine_log
+    # Stop a previous instance (and its supervised worker) before loading.
+    pids="$(engine_pids)"
+    launchctl bootout "$engine_label" >/dev/null 2>&1 || launchctl unload "$job" >/dev/null 2>&1 || true
+    wait_engine_exit "$pids"
+    # The job belongs to the system domain: bootstrap it there first; the
+    # legacy load -w is only the fallback.
+    if ! launchctl bootstrap system "$job"; then
+        launchctl load -w "$job" || true
+    fi
+    pid=''
+    tries=0
+    while [ "$tries" -lt 5 ]; do
+        pid="$(engine_pid)"
+        [ -n "$pid" ] && break
+        sleep 1
+        tries=$((tries + 1))
+    done
+    if [ -n "$pid" ]; then
+        echo "Vedette: engine daemon com.doimty.vedetted running in the system domain (pid $pid); log: $engine_log"
     else
-        echo 'Vedette: engine daemon com.doimty.vedetted did not load; reboot userspace or run launchctl load manually.' >&2
+        echo "Vedette: engine daemon com.doimty.vedetted has no pid in $engine_label; see $engine_log or run launchctl print $engine_label." >&2
     fi
 }
 # Stop any pre-1.2.0 engine inside runningboardd and load the new forwarder

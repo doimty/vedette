@@ -44,6 +44,8 @@ def verify(deb,scheme):
     assert job['Label']=='com.doimty.vedetted' and job['UserName']=='root'
     assert job['ProgramArguments']==[('/var/jb' if scheme=='rootless' else '')+'/usr/libexec/vedetted']
     assert job['RunAtLoad'] is True and job['KeepAlive'] is True
+    assert job['StandardErrorPath']==job['StandardOutPath']=='/var/mobile/Library/Logs/vedetted.log'
+    assert 'AbandonProcessGroup' not in job
     for hook in ('postinst','prerm','postrm'):
         folder='layout-rootless' if scheme=='rootless' and hook!='postrm' else 'layout'
         assert control[hook]==(ROOT/folder/'DEBIAN'/hook).read_bytes(),hook

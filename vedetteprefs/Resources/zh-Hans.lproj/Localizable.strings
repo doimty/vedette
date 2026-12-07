@@ -46,6 +46,10 @@
 "Only individually enabled rules are applied. Turning this off keeps your saved rules." = "仅应用单独启用的规则。关闭总开关不会删除已保存的配置。";
 "Engine: running" = "引擎：运行中";
 "Engine: not responding (vedetted)" = "引擎：无响应（vedetted）";
+"Engine: needs root (running as uid %@)" = "引擎：需要 root（当前 uid %@）";
+"Engine: running (child-supervisor mode)" = "引擎：运行中（监管子进程模式）";
+"Engine: running, memory limit still %@ MB (may be killed by jetsam)" = "引擎：运行中，内存上限仍为 %@ MB（可能被 jetsam 终止）";
+"Engine: running, memory limit unknown" = "引擎：运行中，内存上限未知";
 "Other" = "其他";
 "Parameters" = "参数";
 "Percentage" = "百分比";

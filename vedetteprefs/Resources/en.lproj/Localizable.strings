@@ -46,6 +46,10 @@
 "Only individually enabled rules are applied. Turning this off keeps your saved rules." = "Only individually enabled rules are applied. Turning this off keeps your saved rules.";
 "Engine: running" = "Engine: running";
 "Engine: not responding (vedetted)" = "Engine: not responding (vedetted)";
+"Engine: needs root (running as uid %@)" = "Engine: needs root (running as uid %@)";
+"Engine: running (child-supervisor mode)" = "Engine: running (child-supervisor mode)";
+"Engine: running, memory limit still %@ MB (may be killed by jetsam)" = "Engine: running, memory limit still %@ MB (may be killed by jetsam)";
+"Engine: running, memory limit unknown" = "Engine: running, memory limit unknown";
 "Other" = "Other";
 "Parameters" = "Parameters";
 "Percentage" = "Percentage";

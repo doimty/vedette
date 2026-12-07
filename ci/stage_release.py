@@ -4,9 +4,21 @@ Pinned Theos wraps the install prefix after before-package, so staging paths
 are unprefixed here even for rootless. DEBIAN/control is already generated.
 """
 from pathlib import Path
-import argparse, os, shutil
+import argparse, os, plistlib, shutil
 ROOT=Path(__file__).resolve().parents[1]
 ARCH={'roothide':'iphoneos-arm64e','rootless':'iphoneos-arm64'}
+
+ENGINE_LOG='/var/mobile/Library/Logs/vedetted.log'
+
+def check_engine_job(job):
+    """The launch job must log to the device-visible file (launchd does not
+    rotate it; vedetted writes only on state changes), keep the supervised
+    worker in launchd's process group and stay KeepAlive."""
+    if not isinstance(job,dict) or job.get('Label')!='com.doimty.vedetted': raise ValueError('wrong engine job label')
+    if job.get('StandardErrorPath')!=ENGINE_LOG or job.get('StandardOutPath')!=ENGINE_LOG:
+        raise ValueError('engine job must log to '+ENGINE_LOG)
+    if 'AbandonProcessGroup' in job: raise ValueError('engine job must not set AbandonProcessGroup')
+    if job.get('KeepAlive') is not True or job.get('UserName')!='root': raise ValueError('engine job must be a root KeepAlive job')
 
 def stage_release(stage,scheme):
     if scheme not in ARCH: raise ValueError('unsupported package scheme')
@@ -17,6 +29,7 @@ def stage_release(stage,scheme):
         raise ValueError('missing engine daemon')
     job=stage/'Library/LaunchDaemons/com.doimty.vedetted.plist'
     if not job.is_file() or job.is_symlink(): raise ValueError('missing/unsafe engine launch job')
+    check_engine_job(plistlib.loads(job.read_bytes()))
     control=stage/'DEBIAN/control'
     if not control.is_file() or control.is_symlink(): raise ValueError('missing/unsafe staged control')
     text=control.read_text();fields=dict(line.split(':',1) for line in text.splitlines() if ':' in line)

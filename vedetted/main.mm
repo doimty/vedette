@@ -368,7 +368,7 @@ static void supervise(const char *self) {
     sigaddset(&defaults, SIGPIPE);
     posix_spawnattr_setsigmask(&attr, &empty);
     posix_spawnattr_setsigdefault(&attr, &defaults);
-    // No POSIX_SPAWN_SETPGROUP: the worker stays in launchd's process group.
+    // No process-group change: the worker stays in launchd's process group.
     posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF);
     pid_t child = 0;
     int spawnError = posix_spawn(&child, self, NULL, &attr, args, environ);
