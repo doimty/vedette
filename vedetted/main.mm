@@ -25,6 +25,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include "../libproc/libproc.h"
+#include <pthread.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdarg.h>
@@ -95,14 +96,18 @@ static int32_t own_band(void) {
 
 typedef enum { RouteExisting, RouteRaised, RouteFailed, RouteUnknown } LimitRoute;
 
-// GET 8 -> (raise low tiers with SET 7) -> GET 8. *activeMB receives the last
-// trustworthy active value (0 when unknown).
+static int32_t lowest_tier(const VDTSelfLimitPair *pair) {
+    return pair->active < pair->inactive ? pair->active : pair->inactive;
+}
+
+// GET 8 -> (raise low tiers with SET 7) -> GET 8. *limitMB receives the lowest
+// tier of the last trustworthy readback (0 when unknown).
 static LimitRoute self_check_limits(int32_t *activeMB) {
     VDTSelfLimitPair before, raise = {0, 0, 0, 0}, after;
     int error = 0;
     bool ok = get_limits(&before, &error);
     log_limits("before", ok, error, &before);
-    *activeMB = VDTSelfLimitPairKnown(ok, &before) ? before.active : 0;
+    *activeMB = VDTSelfLimitPairKnown(ok, &before) ? lowest_tier(&before) : 0;
     switch (VDTSelfLimitDecide(ok, &before, VDT_SELF_LIMIT_FLOOR_MB, VDT_SELF_LIMIT_TARGET_MB, &raise)) {
     case VDTSelfLimitExisting:
         vlog("memlimit: route=existing verified=yes active=%d inactive=%d", before.active, before.inactive);
@@ -123,12 +128,12 @@ static LimitRoute self_check_limits(int32_t *activeMB) {
     log_limits("after", ok, error, &after);
     switch (VDTSelfLimitVerify(ok, &after, VDT_SELF_LIMIT_FLOOR_MB)) {
     case VDTSelfLimitVerified:
-        *activeMB = after.active;
+        *activeMB = lowest_tier(&after);
         vlog("memlimit: route=raised verified=yes active=%d inactive=%d exact=%s", after.active, after.inactive,
              (after.active == raise.active && after.inactive == raise.inactive) ? "yes" : "no");
         return RouteRaised;
     case VDTSelfLimitStillLow:
-        *activeMB = after.active;
+        *activeMB = lowest_tier(&after);
         vlog("memlimit: route=failed active=%d inactive=%d set_rc=%d set_errno=%d", after.active, after.inactive,
              rc, setError);
         return RouteFailed;
@@ -210,17 +215,39 @@ static void domain_evidence(void) {
     dispatch_main();
 }
 
-// Returns only when the lock is held (or unavailable: degraded, logged).
+// Returns only when the lock is held. Busy or unusable: exit 0 and let
+// launchd's ThrottleInterval retry; the engine never runs without the lock,
+// since two engines would overwrite each other's restore journals.
 static void take_singleton_or_exit(void) {
     int lock = acquire_singleton();
-    if (lock == -2) exit(0); // launchd restarts us after ThrottleInterval
-    // lock == -1: the lock cannot be set up; run anyway rather than leave every
-    // rule unapplied. The error line above records the degraded state.
+    if (lock == -2) exit(0);
+    if (lock < 0) {
+        vlog("singleton: unavailable engine=not-started");
+        exit(0);
+    }
 }
 
 #pragma mark - Worker
 
-static dispatch_source_t parent_watch;
+static int parent_watch_kq = -1;
+static pid_t parent_watch_pid;
+static void *watch_parent(void *unused) {
+    (void)unused;
+    for (;;) {
+        struct kevent event;
+        int n = kevent(parent_watch_kq, NULL, 0, &event, 1, NULL);
+        if (n > 0 && event.filter == EVFILT_PROC && (event.fflags & NOTE_EXIT)) {
+            vlog("worker: exit reason=parent-exited parent_pid=%d", parent_watch_pid);
+            _exit(0);
+        }
+        if (n < 0 && errno != EINTR) {
+            // Cannot watch any more: fall back to polling the parent pid.
+            while (getppid() == parent_watch_pid) sleep(2);
+            vlog("worker: exit reason=parent-exited parent_pid=%d via=poll", parent_watch_pid);
+            _exit(0);
+        }
+    }
+}
 
 [[noreturn]] static void worker_main(const char *parentArg) {
     char *end = NULL;
@@ -240,18 +267,15 @@ static dispatch_source_t parent_watch;
         exit(0);
     }
     (void)fcntl(kq, F_SETFD, FD_CLOEXEC);
-    dispatch_source_t watch = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, (uintptr_t)kq, 0,
-                                                     dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
-    dispatch_source_set_event_handler(watch, ^{
-        struct kevent event;
-        struct timespec zero = {0, 0};
-        if (kevent(kq, NULL, 0, &event, 1, &zero) > 0) {
-            vlog("worker: exit reason=parent-exited parent_pid=%ld", expected);
-            _exit(0);
-        }
-    });
-    dispatch_resume(watch);
-    parent_watch = watch; // kept for the process lifetime
+    // A dedicated thread blocks in kevent(); nothing else shares this kqueue.
+    parent_watch_kq = kq;
+    parent_watch_pid = (pid_t)expected;
+    pthread_t thread;
+    if (pthread_create(&thread, NULL, watch_parent, NULL) != 0) {
+        vlog("worker: exit reason=watch-thread errno=%d", errno);
+        exit(0);
+    }
+    pthread_detach(thread);
 
     if (getuid() != 0 || geteuid() != 0) {
         vlog("identity: uid=%d euid=%d root-required engine=disabled role=worker", getuid(), geteuid());
@@ -272,7 +296,7 @@ static dispatch_source_t parent_watch;
     } else {
         vlog("worker: ready pid=%d band=%d active=%d inactive=%d singleton=acquired", getpid(), own_band(),
              now.active, now.inactive);
-        activeMB = now.active;
+        activeMB = lowest_tier(&now);
         if (VDTSelfLimitVerify(ok, &now, VDT_SELF_LIMIT_FLOOR_MB) != VDTSelfLimitVerified) {
             vlog("memlimit: route=failed role=worker active=%d inactive=%d engine=running-anyway", now.active, now.inactive);
             state = VDTEngineDiagnosticLowLimit;
@@ -325,6 +349,10 @@ static void supervise(const char *self) {
     sigaddset(&forward, SIGTERM);
     sigaddset(&forward, SIGINT);
     sigaddset(&forward, SIGHUP);
+    // Block first, then install the handlers: a signal can never run the
+    // handler and be lost; it stays pending and is picked up below.
+    sigset_t previous;
+    sigprocmask(SIG_BLOCK, &forward, &previous);
     struct sigaction action;
     memset(&action, 0, sizeof(action));
     action.sa_handler = supervisor_record_signal;
@@ -337,8 +365,6 @@ static void supervise(const char *self) {
     dfl.sa_handler = SIG_DFL;
     sigemptyset(&dfl.sa_mask);
     sigaction(SIGCHLD, &dfl, NULL); // never auto-reap the worker
-    sigset_t previous;
-    sigprocmask(SIG_BLOCK, &forward, &previous);
 
     int kq = kqueue();
     if (kq < 0) {
@@ -383,18 +409,36 @@ static void supervise(const char *self) {
 
     struct kevent watch;
     EV_SET(&watch, (uintptr_t)child, EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT, 0, NULL);
-    bool watching = kevent(kq, &watch, 1, NULL, 0, NULL) == 0; // ESRCH: already exited
+    bool watching = kevent(kq, &watch, 1, NULL, 0, NULL) == 0;
+    // ESRCH (already exited) or any other error: poll with WNOHANG instead.
+    if (!watching) vlog("supervisor: watch errno=%d fallback=poll", errno);
     int received = 0;
     time_t killAt = 0;
-    bool exited = !watching;
-    // The worker is reaped only by this thread, after its exit event, so a
-    // forwarded kill can never hit a recycled pid.
+    int status = 0;
+    pid_t reaped = 0;
+    // Signals that arrived before their EVFILT_SIGNAL filters existed are
+    // still pending (blocked); forward them now.
+    sigset_t pending;
+    sigemptyset(&pending);
+    sigpending(&pending);
+    static const int forwarded[] = {SIGTERM, SIGINT, SIGHUP};
+    for (int sig : forwarded) {
+        if (!sigismember(&pending, sig) && supervisor_signal != sig) continue;
+        received = sig;
+        kill(child, sig);
+        vlog("supervisor: forward signal=%d child_pid=%d early=yes", sig, child);
+        if (!killAt && sig == SIGTERM) killAt = time(NULL) + VDTD_TERM_GRACE_SECONDS;
+    }
+    bool exited = false;
+    // The worker is reaped only by this thread, and no signal is forwarded
+    // after it was reaped, so a forwarded kill can never hit a recycled pid.
     while (!exited) {
         struct timespec timeout = {1, 0};
         struct kevent event;
-        int n = kevent(kq, NULL, 0, &event, 1, killAt ? &timeout : NULL);
+        int n = kevent(kq, NULL, 0, &event, 1, (killAt || !watching) ? &timeout : NULL);
         if (n < 0 && errno != EINTR) {
             vlog("supervisor: kevent errno=%d", errno);
+            watching = false; // degrade to polling below
             struct timespec pause = {1, 0};
             nanosleep(&pause, NULL);
         }
@@ -407,17 +451,27 @@ static void supervise(const char *self) {
         } else if (n > 0 && event.filter == EVFILT_PROC) {
             exited = true;
         }
+        if (!watching && !exited) {
+            pid_t r = waitpid(child, &status, WNOHANG);
+            if (r == child) {
+                reaped = child;
+                exited = true;
+            } else if (r < 0 && errno != EINTR) {
+                reaped = -1;
+                exited = true;
+            }
+        }
         if (killAt && !exited && time(NULL) >= killAt) {
             vlog("supervisor: escalate signal=9 child_pid=%d after=%ds", child, VDTD_TERM_GRACE_SECONDS);
             kill(child, SIGKILL);
             killAt = 0;
         }
     }
-    int status = 0;
-    pid_t reaped;
-    do {
-        reaped = waitpid(child, &status, 0);
-    } while (reaped < 0 && errno == EINTR);
+    if (reaped == 0) {
+        do {
+            reaped = waitpid(child, &status, 0);
+        } while (reaped < 0 && errno == EINTR);
+    }
     if (supervisor_signal && !received) received = supervisor_signal;
     if (reaped != child) {
         // Never read status unless waitpid returned the worker.
@@ -478,6 +532,6 @@ int main(int argc, char *argv[]) {
         vlog("memlimit: route=failed engine=running-anyway limits=unknown");
         run_engine(VDTEngineDiagnosticLimitUnknown, 0);
     }
-    vlog("memlimit: route=failed engine=running-anyway active=%d jetsam=possible", activeMB);
+    vlog("memlimit: route=failed engine=running-anyway lowest=%d jetsam=possible", activeMB);
     run_engine(VDTEngineDiagnosticLowLimit, activeMB);
 }

@@ -26,7 +26,7 @@
 //   bits  0-31 UNIX time (seconds, low 32 bits) of the last publication
 //   bits 32-47 euid (clamped to 0xFFFF)
 //   bits 48-51 state (VDTEngineDiagnosticState)
-//   bits 52-59 active memory limit in MB as last read back, clamped to 255;
+//   bits 52-59 lowest memory-limit tier in MB as last read back, clamped to 255;
 //              0 = unknown. Only meaningful for the low-limit state.
 //   bits 60-63 layout version (1)
 #define VDT_ENGINE_DIAGNOSTIC_NN "com.doimty.vedette.engine-diagnostic.v1"

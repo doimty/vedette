@@ -163,6 +163,9 @@ def daemon_contract(main):
     assert 'unlink' not in lock and 'LOCK_UN' not in main, 'the lock file is never unlinked or released'
     take = function(main, 'static void take_singleton_or_exit(void) {')
     assert 'if (lock == -2) exit(0);' in take
+    assert 'if (lock < 0) {' in take and take.rstrip().endswith('exit(0);\n    }\n}'), 'never run without the lock'
+    assert sup.index('sigprocmask(SIG_BLOCK, &forward, &previous);') < sup.index('sigaction(SIGTERM, &action, NULL);'), 'block before handlers'
+    assert 'sigpending(&pending);' in sup and 'waitpid(child, &status, WNOHANG)' in sup, 'early signals + watch fallback'
     assert '#define VDTD_LOCK_WAIT_SECONDS 30' in main and '#define VDTD_TERM_GRACE_SECONDS 5' in main
     # Still-low limits run the engine anyway and report it.
     tail = body[body.index('// Both paths failed'):]
@@ -273,6 +276,8 @@ class VedettedEngine(unittest.TestCase):
         main = self.files['vedetted/main.mm']
         for old, new in [
             ('    if (lock == -2) exit(0);', '    if (lock == -2) for (;;) sleep(1);'),
+            ('        vlog("singleton: unavailable engine=not-started");\n        exit(0);', '        vlog("singleton: unavailable engine=not-started");'),
+            ('    sigpending(&pending);\n', ''),
             ('if (reaped != child) {', 'if (reaped < 0) {'),
             ('flock(fd, LOCK_EX | LOCK_NB)', 'flock(fd, LOCK_EX)'),
             ('    posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF);\n',

@@ -142,8 +142,10 @@ Startup order:
      `posix_spawn`; the worker gets an empty mask and default dispositions.
      No `setpgid`/`setsid`: the worker stays in the job's process group, and
      the plist never sets `AbandonProcessGroup`.
-   * The parent waits on a kqueue (worker `NOTE_EXIT` + `EVFILT_SIGNAL`),
-     forwards TERM/INT/HUP, escalates TERM to KILL after 5 s, reads the
+   * The parent waits on a kqueue (worker `NOTE_EXIT` + `EVFILT_SIGNAL`;
+     signals already pending before the filters existed are forwarded too,
+     and a failed `NOTE_EXIT` registration falls back to `waitpid(WNOHANG)`
+     polling), forwards TERM/INT/HUP, escalates TERM to KILL after 5 s, reads the
      status only when `waitpid` returned the worker, never restarts it
      (launchd's KeepAlive/ThrottleInterval decide) and exits the same way:
      a received or fatal signal is re-raised with its default disposition.
@@ -160,7 +162,10 @@ Startup order:
    (root 0700 dir, 0600 file, `O_NOFOLLOW|O_CLOEXEC`, owner/type/link checks,
    never unlinked; the holder's pid is written into it). It retries for
    ~30 s, then logs `singleton: busy holder=<pid>` and exits 0 for launchd
-   to throttle. Two engines would overwrite each other's restore journals.
+   to throttle. A lock that cannot be set up (`singleton: error step=…`,
+   `singleton: unavailable engine=not-started`) also exits 0: the engine
+   never runs without the lock, because two engines would overwrite each
+   other's restore journals.
 
 ### Log
 
@@ -174,7 +179,7 @@ passes 1 MB.
 
 `com.doimty.vedette.engine-diagnostic.v1` (layout in `VDTEngine.h`): time
 (low 32 bits), euid, state (running / child-supervisor / low-limit /
-limit-unknown / needs-root), last active limit in MB, version. The heartbeat
+limit-unknown / needs-root), lowest tier of the last readback in MB, version. The heartbeat
 stays a pure timestamp. Settings reads both on build and on every
 `viewWillAppear`, with signed age arithmetic (a beat a few seconds ahead of
 the clock no longer underflows into "not responding").
