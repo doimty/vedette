@@ -11,6 +11,9 @@
 #import "VDTAboutListController.h"
 #import "VDTExtensionListController.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import "../VDTEngine.h"
+#include <notify.h>
+#include <time.h>
 
 // Exported backups larger than this are rejected rather than parsed.
 #define VDT_RULES_IMPORT_LIMIT (4 * 1024 * 1024)
@@ -48,6 +51,19 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
     return recognized;
 }
 
+// One-line engine liveness from vedetted's heartbeat (notify state = UNIX time
+// of its last drift tick). Read when the page is built; never polled.
+static NSString *VDTEngineStatusLine(Class owner) {
+    int token = NOTIFY_TOKEN_INVALID; uint64_t beat = 0;
+    if (notify_register_check(VDT_ENGINE_HEARTBEAT_NN, &token) == NOTIFY_STATUS_OK) {
+        if (notify_get_state(token, &beat) != NOTIFY_STATUS_OK) beat = 0;
+        notify_cancel(token);
+    }
+    uint64_t now = (uint64_t)time(NULL);
+    BOOL alive = beat > 0 && now + 5 >= beat && now - beat <= VDT_ENGINE_HEARTBEAT_STALE_SECONDS;
+    return VDTLoc(owner, alive ? @"Engine: running" : @"Engine: not responding (vedetted)");
+}
+
 // Same predicate the export action uses: an empty or missing file has nothing to export.
 static BOOL VDTHasSavedRules(void) {
     id rules = [NSDictionary dictionaryWithContentsOfFile:PREFS_PATH];
@@ -77,7 +93,9 @@ static BOOL VDTHasSavedRules(void) {
 
         //Tweak
         PSSpecifier *tweakEnabledGroupSpec = [PSSpecifier preferenceSpecifierNamed:@"" target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
-        [tweakEnabledGroupSpec setProperty:VDTLoc(self.class, @"Only individually enabled rules are applied. Turning this off keeps your saved rules.") forKey:@"footerText"];
+        [tweakEnabledGroupSpec setProperty:[NSString stringWithFormat:@"%@\n%@",
+            VDTLoc(self.class, @"Only individually enabled rules are applied. Turning this off keeps your saved rules."),
+            VDTEngineStatusLine(self.class)] forKey:@"footerText"];
         [rootSpecifiers addObject:tweakEnabledGroupSpec];
 
         PSSpecifier *tweakEnabledSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Enable Vedette") target:self set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:) detail:nil cell:PSSwitchCell edit:nil];

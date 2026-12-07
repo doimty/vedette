@@ -44,6 +44,8 @@
 "OK" = "好";
 "Ok" = "好";
 "Only individually enabled rules are applied. Turning this off keeps your saved rules." = "仅应用单独启用的规则。关闭总开关不会删除已保存的配置。";
+"Engine: running" = "引擎：运行中";
+"Engine: not responding (vedetted)" = "引擎：无响应（vedetted）";
 "Other" = "其他";
 "Parameters" = "参数";
 "Percentage" = "百分比";

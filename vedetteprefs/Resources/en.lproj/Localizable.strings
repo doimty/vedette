@@ -44,6 +44,8 @@
 "OK" = "OK";
 "Ok" = "Ok";
 "Only individually enabled rules are applied. Turning this off keeps your saved rules." = "Only individually enabled rules are applied. Turning this off keeps your saved rules.";
+"Engine: running" = "Engine: running";
+"Engine: not responding (vedetted)" = "Engine: not responding (vedetted)";
 "Other" = "Other";
 "Parameters" = "Parameters";
 "Percentage" = "Percentage";
