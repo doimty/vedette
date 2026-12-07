@@ -250,5 +250,7 @@ Run as root (`sudo -i` in NewTerm/SSH). `pid` stands for the target process id.
   ancestor of `main`, run 46823770240) and on a `workflow_dispatch` run of
   `roothide-build.yml` on `main` @ `7412ef98` (run 47738205224). Since that intended UI change
   is on `main`, the fixture now asserts the first group has **no** footer
-  (the empty-list group still carries its footer). The orphaned
+  (the empty-list group still carries its footer). The same commit renamed
+  the extension nice inheritance footer to "Without its own nice settings…";
+  the `nice.owner-reload` check now looks for that text (also pre-existing). The orphaned
   Localizable key is left in place; `main` itself is unchanged.

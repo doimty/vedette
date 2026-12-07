@@ -501,7 +501,7 @@ static void check_nice_ui(void) {
     raw_int(entry[VDT_NICE_VALUE_KEY], 0); // enabling pre-stores value 0, never the reverse
     BOOL sawInheritanceReload = NO;
     for (PSSpecifier *specifier in owner.reloadLog)
-        if ([[specifier propertyForKey:@"footerText"] hasPrefix:@"Without its own nice fields"])
+        if ([[specifier propertyForKey:@"footerText"] hasPrefix:@"Without its own nice settings"])
             sawInheritanceReload = YES;
     REQ("nice.owner-reload", owner.reloadCount >= beforeReloads + 3 && sawInheritanceReload);
     REQ("nice.parent-reload", parent.reloadSpecifiersCount == 1);
