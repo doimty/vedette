@@ -12,6 +12,7 @@
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
+#import "VDTProcessIdentity.h"
 #include <libproc/libproc.h>
 #include <limits.h>
 #include <notify.h>
@@ -118,9 +119,7 @@ static void install_runningboard_forwarder(void){
 
 static NSString *current_executable_path(pid_t pid){
     char path[PROC_PIDPATHINFO_MAXSIZE];
-    memset(path, 0, sizeof(path));
-    int length = proc_pidpath(pid, path, sizeof(path));
-    if (length <= 0 || length >= (int)sizeof(path)) return nil;
+    if (!VDTCopyProcessInfoString(pid, path, sizeof(path), proc_pidpath)) return nil;
     return [NSString stringWithUTF8String:path];
 }
 

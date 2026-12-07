@@ -13,10 +13,9 @@ engine_job() {
 }
 unload_engine() {
     job="$(engine_job)"
+    # Without the job file there is nothing of ours to unload.
     if [ -n "$job" ] && [ -f "$job" ]; then
         launchctl unload "$job" >/dev/null 2>&1 || launchctl bootout system/com.doimty.vedetted >/dev/null 2>&1 || true
-    else
-        launchctl remove com.doimty.vedetted >/dev/null 2>&1 || true
     fi
 }
 continue_after_nice_failure() {

@@ -10,6 +10,6 @@ vedetted_FILES = main.mm ../VDTEngine.mm ../VDTProcessManager.mm ../VDTShared.mm
 	../VDTPolicyTransition.c ../VDTProcessIdentity.c ../VDTBundleIdentity.mm ../VDTBundleRules.c
 vedetted_FRAMEWORKS = Foundation CoreFoundation MobileCoreServices
 vedetted_CODESIGN_FLAGS = -SEntitlements.plist
-vedetted_CFLAGS = -fobjc-arc -I$(THEOS_PROJECT_DIR)/..
+vedetted_CFLAGS = -fobjc-arc -I$(CURDIR)/.. -I$(THEOS_PROJECT_DIR) -I$(THEOS_PROJECT_DIR)/..
 vedetted_INSTALL_PATH = /usr/libexec
 include $(THEOS_MAKE_PATH)/tool.mk
