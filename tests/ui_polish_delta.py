@@ -144,7 +144,12 @@ def without_ui_polish_icon(path, source):
 
 
 def without_ui_polish(path, source):
-    """Inverse the exact UI polish hunks, or pass input lacking them onward."""
+    """Inverse the exact UI polish hunks, or pass input lacking them onward.
+
+    The 1.2.0 vedetted layer (vedetted_delta) is outermost and is subtracted
+    first, so every historical projection keeps seeing its original bytes."""
+    from vedetted_delta import without_vedetted
+    source = without_vedetted(path, source)
     if path in ICON_PATHS:
         return without_ui_polish_icon(path, source)
     if path not in PATHS:

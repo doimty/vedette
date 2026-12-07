@@ -49,12 +49,17 @@ def gitshow(name):
 
 def source_contract():
     # This receipt-only test cannot change journal/removal/kernel authority.
+    # 1.2.0 (vedetted layer) deliberately changed backoff, drift, the boot
+    # token and journal migration; the historical freeze below runs on the
+    # pre-1.2.0 bytes that layer reproduces, and the 1.2.0 boot contract is
+    # asserted explicitly afterwards.
+    from vedetted_delta import pre_vedetted_bytes, pre_vedetted_text
     frozen_files = ['VDTNicePolicy.c', 'VDTNicePolicy.h', 'VDTNiceAttempt.h',
                     'VDTNiceStore.c', 'VDTNiceStore.h', 'VDTPolicyTransition.c',
                     'VDTPolicyTransition.h', 'VDTProcessIdentity.c',
                     'VDTProcessIdentity.h', 'nicectl/main.mm']
     for name in frozen_files:
-        require((ROOT / name).read_bytes() == gitshow(name), 'frozen policy/helper/store changed: ' + name)
+        require(pre_vedetted_bytes(name) == gitshow(name), 'frozen policy/helper/store changed: ' + name)
     frozen_functions = {
         NICE: ['NSString *VDTNiceBootToken(void)', 'BOOL VDTNiceParseValue(id value, int *result)',
                'NSDictionary<NSString *, NSDictionary *> *VDTNiceRulesFromPrefs(NSDictionary *prefs)'],
@@ -70,14 +75,14 @@ def source_contract():
                          'BOOL VDTProcessConfigHasCPUFields(NSDictionary *entry)'],
     }
     for name, signatures in frozen_functions.items():
-        actual, baseline = (ROOT / name).read_text(), gitshow(name).decode()
+        actual, baseline = pre_vedetted_text(name), gitshow(name).decode()
         for signature in signatures:
             require(function_source(actual, signature) == function_source(baseline, signature),
                     'frozen legacy/CPU/nice function changed: ' + name + ':' + signature)
     from comfort_delta import COMFORT_PATHS, without_comfort_rules
     require('VDTResourceRuntime.mm' in COMFORT_PATHS,
             'resource runtime must stay inside the reviewed comfort delta')
-    require(without_comfort_rules('VDTResourceRuntime.mm', (ROOT / 'VDTResourceRuntime.mm').read_bytes()) ==
+    require(without_comfort_rules('VDTResourceRuntime.mm', pre_vedetted_bytes('VDTResourceRuntime.mm')) ==
             subprocess.check_output(['git', 'show', COMFORT_BASE + ':VDTResourceRuntime.mm'], cwd=ROOT),
             'resource runtime bytes outside the reviewed comfort delta')
     for name, signature, variable in [
@@ -88,6 +93,15 @@ def source_contract():
         require('VDTNiceReceiptBootMatches(' + variable + ')' in body,
                 'real reader must use boot-session matcher: ' + name)
         require('VDTNiceBootToken()' not in body, 'legacy nil must not preempt UUID: ' + name)
+    shared = (ROOT / NICE).read_text()
+    token = function_source(shared, 'NSString *VDTNiceBootToken(void)')
+    require('niceReceiptBootSession() ?: VDTNiceLegacyBootToken()' in token,
+            '1.2.0 boot token must prefer kern.bootsessionuuid')
+    require('"kern.boottime"' in function_source(shared, 'NSString *VDTNiceLegacyBootToken(void)'),
+            'legacy token kept only for one-time migration')
+    for name, marker in [('VDTNiceRuntime.mm', 'BOOL migrateLegacy = VDTNiceBootTokenIsLegacyCurrent(raw[@"boot"]);'),
+                         ('VDTResourceRuntime.mm', 'BOOL migrateLegacy = VDTNiceBootTokenIsLegacyCurrent(journal[@"boot"]);')]:
+        require((ROOT / name).read_text().count(marker) == 1, 'missing one-time journal migration: ' + name)
     require('sudo python3 -B tests/test_receipt_boot_native.py --require-native' in
             (ROOT / 'ci/run_host_tests.sh').read_text(), 'missing required native CI gate')
     fixture = FIXTURE.read_text()
@@ -108,19 +122,21 @@ def mutants(source):
     legacy = '''BOOL VDTNiceReceiptBootMatches(NSDictionary *receipt) {
     if (![receipt isKindOfClass:NSDictionary.class]) return NO;
     id legacy = receipt[@"boot"];
-    return [legacy isKindOfClass:NSString.class] && [legacy isEqual:VDTNiceBootToken()];
+    return [legacy isKindOfClass:NSString.class] &&
+        ([legacy isEqual:VDTNiceBootToken()] || VDTNiceBootTokenIsLegacyCurrent(legacy));
 }'''
     fallback = '''BOOL VDTNiceReceiptBootMatches(NSDictionary *receipt) {
     if (![receipt isKindOfClass:NSDictionary.class]) return NO;
     id session = receipt[@"bootSession"];
     if ([session isKindOfClass:NSString.class] && [session isEqual:niceReceiptBootSession()]) return YES;
     id legacy = receipt[@"boot"];
-    return [legacy isKindOfClass:NSString.class] && [legacy isEqual:VDTNiceBootToken()];
+    return [legacy isKindOfClass:NSString.class] &&
+        ([legacy isEqual:VDTNiceBootToken()] || VDTNiceBootTokenIsLegacyCurrent(legacy));
 }'''
     no_session = WRITER + ' { return receipt; }'
     # All variants retain a real reference to the UUID helper under -Werror.
     # Also detect a preliminary legacy-token guard blocking a readable UUID.
-    legacy_gate = match.replace('{', '{\n    if (!VDTNiceBootToken()) return NO;', 1)
+    legacy_gate = match.replace('{', '{\n    if (!VDTNiceLegacyBootToken()) return NO;', 1)
     definitions = [
         ('legacy-only', match, legacy, 'same-session-different-boottime'),
         ('session-failure-falls-back', match, fallback, 'foreign-session-same-legacy-rejected'),

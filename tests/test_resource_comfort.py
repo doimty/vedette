@@ -52,7 +52,7 @@ class ComfortSafety(unittest.TestCase):
     def setUpClass(cls):
         cls.runtime = (ROOT/'VDTResourceRuntime.mm').read_text(encoding='utf-8')
         cls.shared = (ROOT/'VDTResourceShared.mm').read_text(encoding='utf-8')
-        cls.tweak = (ROOT/'Vedette.xm').read_text(encoding='utf-8')
+        cls.tweak = (ROOT/'VDTEngine.mm').read_text(encoding='utf-8')  # engine moved in 1.2.0
     def test_current_source_wiring(self):
         contracts(self.runtime,self.shared,self.tweak)
     def test_old_missing_pointer_authority_is_rejected(self):

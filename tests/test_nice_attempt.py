@@ -28,7 +28,7 @@ class NiceAttemptTests(unittest.TestCase):
      else:
       self.assertNotEqual(run.returncode,0,'mutant survived');self.assertIn(b'Assertion',run.stderr)
  def test_production_wiring(self):
-  r=(ROOT/'VDTNiceRuntime.mm').read_text();l=(ROOT/'Vedette.xm').read_text()
+  r=(ROOT/'VDTNiceRuntime.mm').read_text();l=(ROOT/'VDTEngine.mm').read_text()
   self.assertIn('VDTNiceAttemptAllowed(attempt, now)',r)
   self.assertIn('VDTNiceAttemptFinished(attempt, [self retryClock], result.outcome, result.error)',r)
   self.assertIn('[attemptStates removeAllObjects]',r)

@@ -235,6 +235,26 @@ int main(void) {
         int error = 0; NSDictionary *receipt = readPlist(&c->store,VDT_NICE_STATUS,&error);
         REQUIRE(!error && [receipt[@"restoreNonce"] isEqual:@"test-removal"] && [receipt[@"recordCount"] isEqual:@0]);
 
+        // 1.2.0 boot identity: kern.bootsessionuuid. A journal written by
+        // <=1.1.15 during THIS boot (kern.boottime token) migrates exactly once
+        // and keeps its original baseline; any other token is a stale boot.
+        if (VDTNiceLegacyBootToken() && ![VDTNiceBootToken() isEqual:VDTNiceLegacyBootToken()]) {
+            REQUIRE(VDTNiceBootToken().length == 36);
+            REQUIRE(VDTNiceBootTokenIsLegacyCurrent(VDTNiceLegacyBootToken()));
+            REQUIRE(!VDTNiceBootTokenIsLegacyCurrent(VDTNiceBootToken()) && !VDTNiceBootTokenIsLegacyCurrent(@"1:2"));
+            clearFixture(); c = [VDTNiceCoordinator new]; cycle(c,prefs(YES,5,@"migrate"));
+            NSDictionary *liveRecords = [c->records copy];
+            REQUIRE(liveRecords.count == 1 && niceNow == 5 && writeCount == 1);
+            REQUIRE(writePlist(&c->store,VDT_NICE_JOURNAL,@{@"version":@1,@"boot":VDTNiceLegacyBootToken(),@"records":liveRecords}) == 0);
+            c = [VDTNiceCoordinator new]; cycle(c,prefs(YES,5,@"migrate"));
+            REQUIRE(c->loadError == 0 && c->records.count == 1 && writeCount == 1);
+            REQUIRE([storedEntry(c)[@"original"] isEqual:@(-1)]);
+            int migratedError = 0; NSDictionary *migrated = readPlist(&c->store, VDT_NICE_JOURNAL, &migratedError);
+            REQUIRE(!migratedError && [migrated[@"boot"] isEqual:VDTNiceBootToken()]);
+            // Restoration still uses the migrated (pre-management) original.
+            cycle(c,@{}); REQUIRE(niceNow == -1 && c->records.count == 0);
+        }
+
         // No reload between a transient failure and its automatic retry.
         clearFixture(); testRetryNow = 10; c = [VDTNiceFixtureClockCoordinator new];
         readError = EAGAIN; cycle(c,prefs(YES,5,@"retry-read"));
@@ -251,12 +271,18 @@ int main(void) {
         unavailable = NO; testRetryNow = 11; [c reconcile];
         REQUIRE(niceNow == -1 && c->records.count == 0 && [c nextRetryDelay] < 0);
 
-        // No retry storm: exactly initial + 2 attempts, then explicit reload resets.
+        // 1.2.0: no retry storm and no permanent give-up. Exponential backoff
+        // 0.5s, 1s, 2s ... capped at 60s; nothing runs before its deadline.
         clearFixture(); testRetryNow = 20; c = [VDTNiceFixtureClockCoordinator new]; readError = EIO;
-        cycle(c,prefs(YES,5,@"retry-bound")); REQUIRE(readCount == 1);
-        testRetryNow = 20.5; [c reconcile]; REQUIRE(readCount == 2);
-        testRetryNow = 22.5; [c reconcile]; REQUIRE(readCount == 3 && [c nextRetryDelay] < 0);
-        testRetryNow = 200; [c reconcile]; [c apply:target()]; REQUIRE(readCount == 3);
+        cycle(c,prefs(YES,5,@"retry-bound")); REQUIRE(readCount == 1 && [c nextRetryDelay] == 0.5);
+        testRetryNow = 20.4; [c reconcile]; [c apply:target()]; REQUIRE(readCount == 1);
+        testRetryNow = 20.5; [c reconcile]; REQUIRE(readCount == 2 && [c nextRetryDelay] == 1.0);
+        testRetryNow = 21.5; [c reconcile]; REQUIRE(readCount == 3 && [c nextRetryDelay] == 2.0);
+        for (int step = 0; step < 12; ++step) { testRetryNow += [c nextRetryDelay]; [c reconcile]; }
+        REQUIRE(readCount == 15 && [c nextRetryDelay] == 60.0);
+        testRetryNow += 30; [c reconcile]; [c apply:target()]; REQUIRE(readCount == 15);
+        readError = 0; testRetryNow += 30; [c reconcile]; [c publish];
+        REQUIRE(niceNow == 5 && writeCount == 1 && readCount > 15 && [c nextRetryDelay] < 0);
         readError = 0; cycle(c,prefs(YES,5,@"retry-bound")); REQUIRE(niceNow == 5 && writeCount == 1);
 
         // Publish must keep the actual last check time, even if another event
@@ -269,9 +295,28 @@ int main(void) {
         int oldReads = readCount; niceNow = 17; [c reconcile]; [c apply:target()];
         c->receiptDirty = YES; [c publish];
         REQUIRE(readCount == oldReads && [VDTNiceMatchingStatus(@"test-worker",VDTConfigTypeDaemon,prefs(YES,5,@"retry-bound"))[@"checkedAt"] isEqual:@123]);
+        // 1.2.0: an external renice of an enabled rule is drift. It is
+        // re-asserted (not a permanent conflict); the first original stays.
         cycle(c,prefs(YES,5,@"retry-bound"));
-        REQUIRE([c->outcomes[instanceKey(target())][@"state"] isEqual:@"conflict"] && niceNow == 17);
-        REQUIRE([c nextRetryDelay] < 0);
+        NSDictionary *drifted = c->outcomes[instanceKey(target())];
+        REQUIRE([drifted[@"state"] isEqual:@"applied"] && niceNow == 5);
+        REQUIRE([drifted[@"driftCount"] isEqual:@1] && [drifted[@"lastDriftValue"] isEqual:@17] && drifted[@"lastDriftAt"]);
+        REQUIRE([storedEntry(c)[@"original"] isEqual:@(-1)] && [c nextRetryDelay] < 0);
+        // The periodic drift check corrects without any reload or launch event.
+        niceNow = 9; REQUIRE([c verifyManaged] == 1); [c publish];
+        REQUIRE(niceNow == 5 && [c->outcomes[instanceKey(target())][@"driftCount"] isEqual:@2]);
+        REQUIRE([statusFile(c)[@"rules"][@"1:test-worker"][@"driftCount"] isEqual:@2]);
+        // An unchanged verification neither rewrites the receipt nor notifies.
+        int quietWrites = statusWriteCalls, quietNotes = statusNotifyCount, quietSets = writeCount;
+        REQUIRE([c verifyManaged] == 1); [c publish];
+        REQUIRE(statusWriteCalls == quietWrites && statusNotifyCount == quietNotes && writeCount == quietSets);
+        // A disabled rule still never overwrites an external value (Conflict),
+        // but it is retried with backoff instead of being abandoned.
+        niceNow = 12; cycle(c,prefs(NO,5,@"retry-bound"));
+        REQUIRE([c->outcomes[instanceKey(target())][@"state"] isEqual:@"conflict"] && niceNow == 12);
+        REQUIRE([c nextRetryDelay] == 0.5 && c->records.count == 1);
+        niceNow = 5; testRetryNow += 0.5; [c reconcile];
+        REQUIRE(niceNow == -1 && c->records.count == 0);
 
         // Gone cleanup has a bounded STORE retry too, even while the saved
         // rule is enabled; repeated reconcile must not reset its budget.
@@ -280,8 +325,9 @@ int main(void) {
         int oldStoreCalls = fixtureStoreCalls; [c reconcile];
         REQUIRE(fixtureStoreCalls == oldStoreCalls + 1 && [c nextRetryDelay] == 0.5);
         testRetryNow = 30.5; [c reconcile]; REQUIRE(fixtureStoreCalls == oldStoreCalls + 2);
-        testRetryNow = 32.5; [c reconcile]; REQUIRE(fixtureStoreCalls == oldStoreCalls + 3 && [c nextRetryDelay] < 0);
-        testRetryNow = 300; [c reconcile]; REQUIRE(fixtureStoreCalls == oldStoreCalls + 3 && writeCount == 1);
+        testRetryNow = 32.5; [c reconcile]; REQUIRE(fixtureStoreCalls == oldStoreCalls + 3 && [c nextRetryDelay] == 2.0);
+        testRetryNow = 33; [c reconcile]; REQUIRE(fixtureStoreCalls == oldStoreCalls + 3);
+        testRetryNow = 300; [c reconcile]; REQUIRE(fixtureStoreCalls == oldStoreCalls + 4 && writeCount == 1);
         fixtureStoreError = 0; cycle(c,prefs(YES,5,@"gone-store"));
         REQUIRE(c->records.count == 0 && writeCount == 1);
 

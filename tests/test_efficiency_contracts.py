@@ -20,12 +20,12 @@ class EfficiencyContracts(unittest.TestCase):
         self.assertIn('#if VDT_DIAGNOSTICS_ENABLED\n    int operationErrno = errno;\n#endif',pm)
         self.assertNotIn('operationErrno = errno;', pm.replace('#if VDT_DIAGNOSTICS_ENABLED\n    int operationErrno = errno;\n#endif',''))
         callsites=[]
-        for file in ['Vedette.xm','VDTProcessManager.mm']:
+        for file in ['Vedette.xm','VDTEngine.mm','VDTProcessManager.mm']:
             s=(ROOT/file).read_text();callsites += re.findall(r'VDTProbeRecord\s*\(',s)
             self.assertNotIn('VDTProbeRecordImpl',s)
         self.assertGreaterEqual(len(callsites),6)
     def test_only_reload_publishes_normalized_snapshot(self):
-        s=(ROOT/'Vedette.xm').read_text()
+        s=(ROOT/'VDTEngine.mm').read_text()  # 1.2.0: engine moved out of Vedette.xm
         current=s[s.index('static NSArray<NSDictionary *> *current_normalized_configs_sync'):s.index('static NSString *target_instance_key')]
         self.assertIn('if (!normalized_configs_snapshot)',current)
         self.assertIn('vdt_configs_from_prefs(VDTGetPrefs())',current)
@@ -43,7 +43,7 @@ class EfficiencyContracts(unittest.TestCase):
         self.assertIn('vdt_configs_from_prefs(getTempPrefs())',restore)
         self.assertIn('removeItemAtPath:PREFS_PATH_TMP',restore)
     def test_pid_recheck_recovery_and_two_stage_scan_remain(self):
-        s=(ROOT/'Vedette.xm').read_text();pm=(ROOT/'VDTProcessManager.mm').read_text();policy=(ROOT/'VDTPolicyTransition.c').read_text()
+        s=(ROOT/'VDTEngine.mm').read_text()+(ROOT/'Vedette.xm').read_text();pm=(ROOT/'VDTProcessManager.mm').read_text();policy=(ROOT/'VDTPolicyTransition.c').read_text()
         self.assertIn('dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC)',s)
         self.assertIn('reconcile_unreported_processes_sync();',s)
         self.assertIn('vdt_target_instance_is_current',s)

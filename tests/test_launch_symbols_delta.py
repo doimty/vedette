@@ -8,6 +8,7 @@ from unittest import mock
 
 import launch_symbols_delta as delta
 from extension_projection import RELEASE_BASE, assert_release_freeze
+from vedetted_delta import pre_vedetted_bytes, pre_vedetted_text  # 1.2.0 outer layer: historical contracts read 1.1.15 bytes
 
 ROOT = Path(__file__).resolve().parents[1]
 OLD_FIXTURES = (
@@ -28,7 +29,7 @@ class LaunchSymbolsDelta(unittest.TestCase):
 
     def test_exact_delta_then_unchanged_history(self):
         for path in sorted(delta.PATHS):
-            current = (ROOT / path).read_bytes()
+            current = pre_vedetted_bytes(path)
             base = delta.baseline(path)
             with self.subTest(path=path):
                 self.assertNotEqual(current, base)
@@ -45,7 +46,7 @@ class LaunchSymbolsDelta(unittest.TestCase):
 
     def test_unknown_edits_fail_closed_every_reviewed_path(self):
         for path, hunks in delta.reviewed_regions().items():
-            current = (ROOT / path).read_bytes()
+            current = pre_vedetted_bytes(path)
             with self.subTest(path=path):
                 for invalid in (current + b'\nunknown-change\n',
                                 delta.baseline(path) + b'\nunknown-change\n', b''):
@@ -63,15 +64,15 @@ class LaunchSymbolsDelta(unittest.TestCase):
     def test_crlf_is_not_silently_normalized_by_projections(self):
         path = 'Vedette.xm'
         with self.assertRaises(AssertionError):
-            delta.without_launch_symbols(path, (ROOT / path).read_bytes().replace(b'\n', b'\r\n'))
+            delta.without_launch_symbols(path, pre_vedetted_bytes(path).replace(b'\n', b'\r\n'))
 
     def test_original_fixtures_remain_byte_identical(self):
         for path in OLD_FIXTURES:
             expected = subprocess.check_output(['git', 'show', delta.BASE + ':' + path], cwd=ROOT)
-            self.assertEqual((ROOT / path).read_bytes(), expected, path)
+            self.assertEqual(pre_vedetted_bytes(path), expected, path)
 
     def test_fixture_metadata_counts_old_bytes_and_scope_are_checked(self):
-        raw = (ROOT / delta.FIXTURE).read_bytes()
+        raw = pre_vedetted_bytes(delta.FIXTURE)
         corruptions = (
             raw[:-1], raw + raw,
             raw.replace(b'diff --git a/.gitignore b/.gitignore', b'diff --git a/./.gitignore b/./.gitignore', 1),
@@ -103,15 +104,15 @@ class LaunchSymbolsDelta(unittest.TestCase):
         self.assertEqual(module.BASE, delta.BASE)
 
     def test_deb_upload_precedes_symbol_collection_and_uuid_validation(self):
-        flow = (ROOT / '.github/workflows/roothide-build.yml').read_text()
+        flow = pre_vedetted_text('.github/workflows/roothide-build.yml')
         self.assertLess(flow.index('- name: Upload deb packages'), flow.index('- name: Collect debug symbols'))
         self.assertLess(flow.index('- name: Collect debug symbols'), flow.index('- name: Verify debug symbols against the package'))
         self.assertLess(flow.index('- name: Verify debug symbols against the package'), flow.index('- name: Upload debug symbols'))
         self.assertIn('--package-root /tmp/vedette-package --package-prefix "$PACKAGE_PREFIX"', flow)
         self.assertIn('--manifest symbols/manifest.json', flow)
-        makefile = (ROOT / 'Makefile').read_text()
+        makefile = pre_vedetted_text('Makefile')
         self.assertNotIn('collect_symbols', makefile)
-        self.assertEqual((ROOT / 'Makefile').read_bytes(),
+        self.assertEqual(pre_vedetted_bytes('Makefile'),
                          subprocess.check_output(['git', 'show', delta.BASE + ':Makefile'], cwd=ROOT))
 
 

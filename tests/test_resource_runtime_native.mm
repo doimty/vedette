@@ -293,6 +293,13 @@ int main(void) {
             vdt_resource_apply(t,&m,&p);
         }
         assert(priorityWrites==1); // successful side never forced by failing sibling
+        // 1.2.0: no three-attempt cap; the failing side keeps backing off
+        // (0.5s doubling, capped at 60s) until the instance exits or reloads.
+        NSUInteger maxAttempts=0;
+        for (NSNumber *attempts in resourceAttempts.allValues) maxAttempts=MAX(maxAttempts,attempts.unsignedIntegerValue);
+        assert(maxAttempts>=6 && resourceDue.count>0 && vdt_resource_next_retry_delay()>0);
+        assert(resourceBackoffDelay(1)==0.5 && resourceBackoffDelay(2)==1.0 && resourceBackoffDelay(4)==4.0);
+        assert(resourceBackoffDelay(8)==60.0 && resourceBackoffDelay(64)==60.0);
         reset(); vdt_resource_reload(prefs(YES)); assert(vdt_resource_apply(t,&m,&p));
         vdt_resource_reconcile(@[]); assert(resourceRecords.count==0 && kernelPair.active==2048 && kernelPriority==18);
         // Unknown observations never revoke still-enabled saved intent, even

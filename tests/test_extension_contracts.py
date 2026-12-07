@@ -9,6 +9,7 @@ import json
 import re
 import subprocess
 import unittest
+from vedetted_delta import pre_vedetted_text
 from extension_projection import (
     ROOT, APPEX_BASE, RELEASE_BASE, REVIEWED_PATHS, CI_PATH, baseline_bytes,
     assert_ui21_freeze, assert_release_freeze,
@@ -286,7 +287,8 @@ class ExtensionContracts(unittest.TestCase):
             ('VDTShared.mm', '[newPrefs writeToFile:PREFS_PATH atomically:YES];', '[newPrefs writeToFile:PREFS_PATH atomically:NO];'),
         ]:
             with self.subTest(file=name):
-                original = (ROOT / name).read_text()
+                # Vedette.xm is a 1.2.0 forwarder; mutate its pre-1.2.0 bytes.
+                original = pre_vedetted_text(name)
                 self.assertEqual(original.count(old), 1)
                 with self.assertRaises(AssertionError): assert_ui21_freeze(name, original.replace(old, new, 1))
 

@@ -40,3 +40,6 @@ python3 -B tests/test_comfort_projection.py
 python3 -B tests/test_resource_writeback_contracts.py
 sudo python3 -B tests/test_resource_runtime_native.py --require-native
 sudo python3 -B tests/test_receipt_boot_native.py --require-native
+# 1.2.0 engine daemon: outermost delta layer + engine/forwarder/packaging contracts.
+python3 -B tests/test_vedetted_delta.py
+python3 -B tests/test_vedetted_engine.py

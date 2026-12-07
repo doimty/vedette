@@ -21,6 +21,10 @@ exec(compile(subprocess.check_output(['git','show','788f43bcb17a2c3890ed8bdeea3f
 def fixture(stage,scheme):
     (stage/'usr/libexec').mkdir(parents=True);(stage/'DEBIAN').mkdir()
     (stage/'usr/libexec/vedette-nicectl').write_bytes(b'not executed test bytes');(stage/'usr/libexec/vedette-nicectl').chmod(0o755)
+    # 1.2.0 engine daemon and its launch job (ignored by the historical stager).
+    (stage/'usr/libexec/vedetted').write_bytes(b'not executed test bytes');(stage/'usr/libexec/vedetted').chmod(0o755)
+    (stage/'Library/LaunchDaemons').mkdir(parents=True)
+    shutil.copy2(ROOT/'layout/Library/LaunchDaemons/com.doimty.vedetted.plist',stage/'Library/LaunchDaemons/com.doimty.vedetted.plist')
     arch='iphoneos-arm64' if scheme=='rootless' else 'iphoneos-arm64e'
     # Keep the released 1.1.12-3 staging assertions, not a new-version mock.
     text=released_bytes('control').decode().replace('Architecture: iphoneos-arm\n','Architecture: '+arch+'\n')+'\n'
@@ -59,18 +63,22 @@ class ReleaseSupport(unittest.TestCase):
                 # before changing metadata or hooks; no dual-version wildcard.
                 with self.assertRaises(ValueError):candidate_stage_module.stage_release(stage,scheme)
                 self.assertEqual(control.read_bytes(),released)
-                for previous in (b'1.1.14-9', b'1.1.14-6', b'1.1.14-5', b'1.1.14-4', b'1.1.14-3', b'1.1.14-2', b'1.1.14-1', b'1.1.13-4', b'1.1.13-3', b'1.1.13-2', b'1.1.13-1+rc1'):
+                for previous in (b'1.1.15-1', b'1.1.14-9', b'1.1.14-6', b'1.1.14-5', b'1.1.14-4', b'1.1.14-3', b'1.1.14-2', b'1.1.14-1', b'1.1.13-4', b'1.1.13-3', b'1.1.13-2', b'1.1.13-1+rc1'):
                     stale = released.replace(b'Version: 1.1.12-3\n', b'Version: ' + previous + b'\n', 1)
                     control.write_bytes(stale)
                     with self.assertRaises(ValueError):candidate_stage_module.stage_release(stage,scheme)
                     self.assertEqual(control.read_bytes(),stale)
                     self.assertEqual({name:(stage/'DEBIAN'/name).read_bytes() for name in hooks},hooks)
                 control.write_bytes(released)
-                candidate=released.replace(b'Version: 1.1.12-3\n',b'Version: 1.1.15-1\n',1)
+                candidate=released.replace(b'Version: 1.1.12-3\n',b'Version: 1.2.0\n',1)
                 self.assertNotEqual(candidate,released)
                 control.write_bytes(candidate)
+                job=stage/'Library/LaunchDaemons/com.doimty.vedetted.plist'
                 candidate_stage_module.stage_release(stage,scheme)
-                self.assertIn('Version: 1.1.15-1\n',control.read_text())
+                self.assertIn('Version: 1.2.0\n',control.read_text())
+                program=('/var/jb' if scheme=='rootless' else '')+'/usr/libexec/vedetted'
+                self.assertEqual(job.read_text().count('<string>'+program+'</string>'),1)
+                self.assertEqual('/var/jb' in job.read_text(),scheme=='rootless')
                 self.assertEqual('roothide,' in control.read_text(),scheme=='roothide')
                 for hook in ('postinst','prerm'):
                     folder='layout-rootless' if scheme=='rootless' else 'layout'

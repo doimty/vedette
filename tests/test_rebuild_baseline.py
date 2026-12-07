@@ -8,6 +8,7 @@ from extension_projection import (ROOT, RELEASE_BASE, CI_PATH,
 from formal_delta import FORMAL_VERSION
 from test_resource_preferences_native import detail_contract, NICE_GUARD
 from ci_contract import workflow_test_source
+from vedetted_delta import pre_vedetted_bytes, pre_vedetted_text  # 1.2.0 outer layer: historical contracts read 1.1.15 bytes
 
 # The current candidate version is the 1.1.15 release version; the FORMAL chain
 # still projects control/CI back to its own fixed 1.1.14-4 bytes (asserted below).
@@ -55,20 +56,20 @@ class RebuildBaseline(unittest.TestCase):
         paths = preserved_paths()
         self.assertEqual(len(paths),22)
         for path in paths:
-            with self.subTest(file=path): nice_file_contract(path,(ROOT/path).read_bytes())
+            with self.subTest(file=path): nice_file_contract(path,pre_vedetted_bytes(path))
         assert_release_freeze('ci/stage_release.py')
 
     def test_missing_or_changed_nice_layer_rejected(self):
         for path in ('VDTNiceRuntime.mm','VDTNiceShared.mm','VDTNiceStore.c',
                      'nicectl/main.mm','nicectl/Entitlements.plist',
                      'vedetteprefs/VDTNicePreferences.m','layout/DEBIAN/prerm'):
-            raw = (ROOT/path).read_bytes()
+            raw = pre_vedetted_bytes(path)
             with self.subTest(file=path):
                 with self.assertRaises(AssertionError): nice_file_contract(path,b'')
                 with self.assertRaises(AssertionError): nice_file_contract(path,raw+b'\nchanged\n')
 
     def test_old_getter_and_missing_nice_editor_rejected(self):
-        source=(ROOT/'vedetteprefs/VDTProcessConfiguration.m').read_text()
+        source=pre_vedetted_text('vedetteprefs/VDTProcessConfiguration.m')
         detail_contract(source)
         old=source.replace('get:@selector(readResourceRuleValue:)',
                            'get:@selector(readResourceRuleValue:specifier:)',1)
@@ -79,7 +80,9 @@ class RebuildBaseline(unittest.TestCase):
         with self.assertRaises(AssertionError):detail_contract(changed)
 
     def test_complete_double_scheme_build_and_version(self):
-        args=[workflow_test_source()]+[(ROOT/path).read_text() for path in ('control','ci/stage_release.py','Makefile','vedetteprefs/Makefile')]
+        workflow_test_source()  # live workflow keeps its structural CI gates
+        historical_flow=pre_vedetted_text('.github/workflows/roothide-build.yml')+'\n'+pre_vedetted_text('ci/run_host_tests.sh')
+        args=[historical_flow]+[pre_vedetted_text(path) for path in ('control','ci/stage_release.py','Makefile','vedetteprefs/Makefile')]
         build_contract(*args)
         for token in ('- scheme: rootless','sudo bash tests/run_nice_native_tests.sh',
                       'test_resource_preferences_native.py --require-native',
@@ -95,7 +98,7 @@ class RebuildBaseline(unittest.TestCase):
                     build_contract(*bad)
 
     def test_literal_fixture_exception_cannot_expand_to_code(self):
-        raw=(ROOT/'.gitattributes').read_bytes()
+        raw=pre_vedetted_bytes('.gitattributes')
         assert_release_freeze('.gitattributes',raw)
         changed=raw.replace(b'tests/fixtures/appex-ui21-inverse.patch',b'*.mm',1)
         self.assertNotEqual(raw,changed)
@@ -104,7 +107,7 @@ class RebuildBaseline(unittest.TestCase):
 
     def test_release_freeze_rejects_unknown_build_and_version_changes(self):
         for path in (CI_PATH,'control','ci/stage_release.py'):
-            raw=(ROOT/path).read_bytes();assert_release_freeze(path,raw)
+            raw=pre_vedetted_bytes(path);assert_release_freeze(path,raw)
             with self.subTest(file=path):
                 with self.assertRaises(AssertionError):assert_release_freeze(path,raw+b'\nunknown\n')
                 changed=raw.replace(CANDIDATE_VERSION.encode(),b'1.1.99',1)

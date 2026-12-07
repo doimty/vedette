@@ -36,8 +36,8 @@ class NiceContracts(unittest.TestCase):
         self.assertIn('vdt_target_is_current(target)',r)
         self.assertIn('PRIO_MIN == -20 && PRIO_MAX == 20',r)
     def test_manual_retry_never_reapplies_cpu(self):
-        s=source('Vedette.xm'); start=s.index('static void niceRefreshCallback(')
-        body=s[start:s.index('static NSString *current_executable_path',start)]
+        s=source('VDTEngine.mm'); start=s.index('static void niceRefreshCallback(')
+        body=s[start:s.index('static void resourceRemovalCallback',start)]
         self.assertIn('nice_refresh_scheduled',body)
         self.assertNotIn('vdt_apply_target',body)
         self.assertNotIn('reloadPrefsSync',body)
@@ -56,7 +56,18 @@ class NiceContracts(unittest.TestCase):
         self.assertLess(s.index('if (![data writeToFile:PREFS_PATH options:NSDataWritingAtomic error:error]) return NO;'),s.index('notify_post([PREFS_CHANGED_NN UTF8String]);'))
     def test_status_receipt_cache_isolated_from_recovery(self):
         from test_resource_preferences_native import function_source
-        runtime = source('VDTNiceRuntime.mm')
+        from vedetted_delta import pre_vedetted_text
+        live_runtime = source('VDTNiceRuntime.mm')
+        # 1.2.0 changed only load()'s boot gate (one-time legacy migration);
+        # the frozen comparison runs on the pre-1.2.0 bytes of this layer.
+        runtime = pre_vedetted_text('VDTNiceRuntime.mm')
+        load = function_source(live_runtime, '- (void)load {')
+        self.assertIn('BOOL migrateLegacy = VDTNiceBootTokenIsLegacyCurrent(raw[@"boot"]);', load)
+        self.assertIn('if (![raw[@"boot"] isEqual:boot] && !migrateLegacy) {', load)
+        self.assertIn('if (dropped || migrateLegacy) {', load)
+        for prefix in ('static int writePlist(', '- (int)save:(const VDTNiceRecord *)r target:(NSDictionary *)target {',
+                       '- (void)checkRestoreRequest {', 'static int writeStatusReceipt('):
+            self.assertEqual(function_source(live_runtime, prefix), function_source(runtime, prefix), prefix)
         previous = subprocess.check_output(['git', 'show',
             '04b9144df0c31d47de2a65c8cde32044e93b0627:VDTNiceRuntime.mm'], cwd=ROOT).decode()
         for prefix in ('static int writePlist(', '- (void)load {',
@@ -92,7 +103,7 @@ class NiceContracts(unittest.TestCase):
         self.assertLess(boot,entries)
         guarded=r.index('if (records.count) { loadError = EINVAL; return; }')
         self.assertLess(guarded,r.index('dropped = YES;'))
-        self.assertIn('if (dropped)',r)
+        self.assertIn('if (dropped || migrateLegacy)',r)
         self.assertIn('@{@"version": @1, @"boot": boot, @"records": validated}',r)
     def test_ui_selection_and_build_reentrancy(self):
         ui=source('vedetteprefs/VDTNicePreferences.m')
@@ -141,7 +152,10 @@ class NiceContracts(unittest.TestCase):
         original=source('VDTNicePolicy.c')
         mutations=[('if (error != 0)', 'if (error < 0)'),
                    ('if (readback != desired)', 'if (false)'),
-                   ('if (wasCaptured && !valueIsKnown(record, current))', 'if (false)')]
+                   # 1.2.0: unknown values on an enabled rule are drift, re-asserted and reported.
+                   ('bool drift = wasCaptured && current != desired && !valueIsKnown(record, current);', 'bool drift = false;'),
+                   # Restore keeps refusing to overwrite an external value.
+                   ('    if (!valueIsKnown(record, current)) {\n        result.outcome = VDTNiceConflict;', '    if (false) {\n        result.outcome = VDTNiceConflict;')]
         def no_core(): resource.setrlimit(resource.RLIMIT_CORE,(0,0))
         with tempfile.TemporaryDirectory() as tmp:
             for i,(old,new) in enumerate(mutations):

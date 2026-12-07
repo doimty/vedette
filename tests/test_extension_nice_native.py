@@ -28,7 +28,7 @@ MUTANTS = {
     'disableinherit': ('VDTNiceRuntime.mm',
         'NSDictionary *rule = ruleForTarget(target, rules);\n    if (protectedRule(rule)',
         'NSDictionary *rule = rules[ruleKey(target)];\n    if (protectedRule(rule)'),
-    'CPUcoupling': ('Vedette.xm',
+    'CPUcoupling': ('VDTEngine.mm',
         'for (NSDictionary *target in targets) vdt_nice_apply(target);',
         'for (NSDictionary *target in targets) { vdt_apply_target(target); vdt_nice_apply(target); }'),
     'PIDreuse': ('VDTNiceRuntime.mm',
@@ -47,7 +47,7 @@ def run(command):
     subprocess.run(command, check=True)
 
 def source_checks(root):
-    life = (root / 'Vedette.xm').read_text()
+    life = (root / 'VDTEngine.mm').read_text()  # 1.2.0: engine moved out of Vedette.xm
     runtime = (root / 'VDTNiceRuntime.mm').read_text()
     launch = life.split('static void apply_launch_target_if_needed', 1)[1].split('static NSString *config_identity_key', 1)[0]
     assert 'vdt_nice_apply' not in launch, 'CPU launch still owns nice dispatch'
@@ -58,7 +58,7 @@ def source_checks(root):
     for begin, end in [('reconcile_unreported_processes_sync', 'schedule_launch_catch_up_sync'),
                        ('reloadPrefsSync', 'reloadPrefs()'),
                        ('restoreAllMonitors()', 'prefsChangedCallback'),
-                       ('niceRefreshCallback', 'current_executable_path')]:
+                       ('niceRefreshCallback', 'resourceRemovalCallback')]:
         body = life[life.index(begin):life.index(end, life.index(begin) + len(begin))]
         expected_resolver = ('vdt_nice_resolve_targets_from_rules(current_normalized_nice_rules_sync())'
             if begin in ('reconcile_unreported_processes_sync', 'reloadPrefsSync')
@@ -83,9 +83,11 @@ def snapshot(destination):
         shutil.copytree(ROOT / 'tests' / name, destination / 'tests' / name)
 
 def generate_life(root):
-    text = (root / 'Vedette.xm').read_text()
-    assert text.count('%ctor{') == 1 and '%hook' not in text and '%init' not in text
-    (root / 'Vedette.fixture.mm').write_text(text.replace('%ctor{', 'static void VDTFixtureCtor(void){'))
+    # 1.2.0: the lifecycle lives in the engine daemon source, not the tweak.
+    text = (root / 'VDTEngine.mm').read_text()
+    assert '%ctor' not in text and '%hook' not in text and '%init' not in text
+    assert text.count('void VDTEngineStart(void){') == 1
+    (root / 'Vedette.fixture.mm').write_text(text)
 
 def compile_fixture(root, sdk=None, arch='arm64'):
     generate_life(root)

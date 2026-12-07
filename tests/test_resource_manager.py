@@ -15,7 +15,7 @@ from extension_projection import function_source
 ROOT = Path(__file__).resolve().parents[1]
 MANAGER = ROOT / 'VDTProcessManager.mm'
 HEADER = ROOT / 'VDTProcessManager.h'
-RUNTIME = ROOT / 'Vedette.xm'
+RUNTIME = ROOT / 'VDTEngine.mm'  # 1.2.0: engine moved out of Vedette.xm
 
 
 def has(text, *tokens):

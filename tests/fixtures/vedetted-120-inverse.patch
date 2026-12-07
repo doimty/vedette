@@ -1,0 +1,1560 @@
+diff --git a/.github/workflows/package-only.yml b/.github/workflows/package-only.yml
+index d3e80ad..9c4d13b 100644
+--- a/.github/workflows/package-only.yml
++++ b/.github/workflows/package-only.yml
+@@ -29,7 +29,7 @@ jobs:
+       THEOS_PACKAGE_SCHEME: ${{ matrix.scheme }}
+       PACKAGE_ARCH: ${{ matrix.package_arch }}
+       PACKAGE_PREFIX: ${{ matrix.prefix }}
+-      PACKAGE_VERSION: 1.1.15-1
++      PACKAGE_VERSION: 1.2.0
+       FINALPACKAGE: 1
+       PREFIX: /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/
+ 
+@@ -157,11 +157,19 @@ jobs:
+           python3 -B tests/verify_nice_archive.py "$deb" "$THEOS_PACKAGE_SCHEME"
+           nicectl="/tmp/vedette-package$PACKAGE_PREFIX/usr/libexec/vedette-nicectl"
+           test -x "$nicectl"
++          vedetted="/tmp/vedette-package$PACKAGE_PREFIX/usr/libexec/vedetted"
++          test -x "$vedetted"
++          test -f "/tmp/vedette-package$PACKAGE_PREFIX/Library/LaunchDaemons/com.doimty.vedetted.plist"
+           nm -u "$dylib" > /tmp/vedette-main-imports.txt
+           nm -u "$nicectl" > /tmp/vedette-nicectl-imports.txt
+-          grep -Eq '(^|[[:space:]])_setpriority$' /tmp/vedette-main-imports.txt
++          nm -u "$vedetted" > /tmp/vedette-engine-imports.txt
++          # 1.2.0: policy syscalls live in the engine daemon only; the injected
++          # dylib is a forwarder and the removal tool never renices.
++          grep -Eq '(^|[[:space:]])_setpriority$' /tmp/vedette-engine-imports.txt
++          grep -Eq '(^|[[:space:]])_memorystatus_control$' /tmp/vedette-engine-imports.txt
++          ! grep -Eq '(^|[[:space:]])_setpriority$' /tmp/vedette-main-imports.txt
+           ! grep -Eq '(^|[[:space:]])_setpriority$' /tmp/vedette-nicectl-imports.txt
+-          for binary in "$dylib" "$prefs_binary" "$nicectl"; do
++          for binary in "$dylib" "$prefs_binary" "$nicectl" "$vedetted"; do
+             lipo "$binary" -verify_arch arm64 arm64e
+             otool -l "$binary" > /tmp/vedette-load-commands.txt
+             grep -q 'LC_DYLD_CHAINED_FIXUPS' /tmp/vedette-load-commands.txt
+diff --git a/.github/workflows/roothide-build.yml b/.github/workflows/roothide-build.yml
+index 88e3565..06400af 100644
+--- a/.github/workflows/roothide-build.yml
++++ b/.github/workflows/roothide-build.yml
+@@ -12,6 +12,7 @@ on:
+       - fix/proc-identity-guard
+       - release/1.1.13
+       - fix/resource-comfort-20261030
++      - feat/vedetted
+     paths:
+       - '.github/workflows/roothide-build.yml'
+       - '**/*.h'
+@@ -74,7 +75,7 @@ jobs:
+       THEOS_PACKAGE_SCHEME: ${{ matrix.scheme }}
+       PACKAGE_ARCH: ${{ matrix.package_arch }}
+       PACKAGE_PREFIX: ${{ matrix.prefix }}
+-      PACKAGE_VERSION: 1.1.15-1
++      PACKAGE_VERSION: 1.2.0
+       FINALPACKAGE: 1
+       PREFIX: /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/
+ 
+@@ -202,11 +203,19 @@ jobs:
+           python3 -B tests/verify_nice_archive.py "$deb" "$THEOS_PACKAGE_SCHEME"
+           nicectl="/tmp/vedette-package$PACKAGE_PREFIX/usr/libexec/vedette-nicectl"
+           test -x "$nicectl"
++          vedetted="/tmp/vedette-package$PACKAGE_PREFIX/usr/libexec/vedetted"
++          test -x "$vedetted"
++          test -f "/tmp/vedette-package$PACKAGE_PREFIX/Library/LaunchDaemons/com.doimty.vedetted.plist"
+           nm -u "$dylib" > /tmp/vedette-main-imports.txt
+           nm -u "$nicectl" > /tmp/vedette-nicectl-imports.txt
+-          grep -Eq '(^|[[:space:]])_setpriority$' /tmp/vedette-main-imports.txt
++          nm -u "$vedetted" > /tmp/vedette-engine-imports.txt
++          # 1.2.0: policy syscalls live in the engine daemon only; the injected
++          # dylib is a forwarder and the removal tool never renices.
++          grep -Eq '(^|[[:space:]])_setpriority$' /tmp/vedette-engine-imports.txt
++          grep -Eq '(^|[[:space:]])_memorystatus_control$' /tmp/vedette-engine-imports.txt
++          ! grep -Eq '(^|[[:space:]])_setpriority$' /tmp/vedette-main-imports.txt
+           ! grep -Eq '(^|[[:space:]])_setpriority$' /tmp/vedette-nicectl-imports.txt
+-          for binary in "$dylib" "$prefs_binary" "$nicectl"; do
++          for binary in "$dylib" "$prefs_binary" "$nicectl" "$vedetted"; do
+             lipo "$binary" -verify_arch arm64 arm64e
+             otool -l "$binary" > /tmp/vedette-load-commands.txt
+             grep -q 'LC_DYLD_CHAINED_FIXUPS' /tmp/vedette-load-commands.txt
+diff --git a/Makefile b/Makefile
+index adf342f..bae4751 100644
+--- a/Makefile
++++ b/Makefile
+@@ -18,11 +18,13 @@ include $(THEOS)/makefiles/common.mk
+ 
+ TWEAK_NAME = Vedette
+ 
+-Vedette_FILES = $(wildcard *.xm) $(wildcard *.mm) $(wildcard *.c)
++# 1.2.0: the injected dylib is only the event forwarder. The policy engine is
++# built into the vedetted launch daemon (vedetted/Makefile).
++Vedette_FILES = Vedette.xm VDTProcessIdentity.c
+ Vedette_CFLAGS = -fobjc-arc -I$(THEOS_PROJECT_DIR)
+ 
+ include $(THEOS_MAKE_PATH)/tweak.mk
+-SUBPROJECTS += vedetteprefs nicectl
++SUBPROJECTS += vedetteprefs nicectl vedetted
+ include $(THEOS_MAKE_PATH)/aggregate.mk
+ 
+ before-package::
+diff --git a/VDTNiceAttempt.h b/VDTNiceAttempt.h
+index 00196e5..73520d2 100644
+--- a/VDTNiceAttempt.h
++++ b/VDTNiceAttempt.h
+@@ -5,31 +5,50 @@
+ #include <errno.h>
+ #include <math.h>
+ 
+-// At most the initial attempt and two delayed retries per instance/action and
+-// configuration generation. Deadlines use monotonic uptime, not wall time.
++// Exponential backoff per instance/action and configuration generation:
++// 0.5s, 1s, 2s, 4s ... capped at VDT_NICE_BACKOFF_CAP. A failed instance is
++// retried until it exits (Gone) or the rule changes (reload resets the state);
++// there is no permanent give-up. Deadlines use monotonic uptime, not wall time.
+ typedef struct {
+     unsigned count;
+     bool pending;
+     double due;
+ } VDTNiceAttempt;
+-enum { VDTNiceAttemptLimit = 3 };
++// Saturating counter only; the delay is already capped long before this.
++enum { VDTNiceAttemptCountCeiling = 64 };
++#define VDT_NICE_BACKOFF_INITIAL 0.5
++#define VDT_NICE_BACKOFF_CAP 60.0
+ 
++static inline double VDTNiceBackoffDelay(unsigned count) {
++    double delay = VDT_NICE_BACKOFF_INITIAL;
++    for (unsigned step = 1; step < count && delay < VDT_NICE_BACKOFF_CAP; ++step) delay *= 2;
++    return delay < VDT_NICE_BACKOFF_CAP ? delay : VDT_NICE_BACKOFF_CAP;
++}
+ static inline bool VDTNiceAttemptAllowed(VDTNiceAttempt state, double now) {
+     return isfinite(now) && now >= 0 &&
+-        (state.count == 0 || (state.pending && state.count < VDTNiceAttemptLimit && now >= state.due));
++        (state.count == 0 || (state.pending && now >= state.due));
+ }
+ static inline bool VDTNiceFailureIsRetryable(VDTNiceOutcome outcome, int error) {
+-    if (outcome == VDTNiceIdentityUnavailable || outcome == VDTNiceVerifyFailed) return true;
+-    if (outcome != VDTNiceReadFailed && outcome != VDTNiceWriteFailed && outcome != VDTNiceStoreFailed) return false;
+-    // Permission/configuration errors and Conflict never become automatic writes.
+-    return error == EINTR || error == EAGAIN || error == EBUSY || error == EIO ||
+-        error == ETIMEDOUT || error == ENOMEM || error == ENOSPC;
++    (void)error; // Permission/transient errors alike back off; none is final.
++    switch (outcome) {
++        case VDTNiceIdentityUnavailable:
++        case VDTNiceReadFailed:
++        case VDTNiceWriteFailed:
++        case VDTNiceVerifyFailed:
++        case VDTNiceStoreFailed:
++        case VDTNiceConflict:
++            return true;
++        default:
++            // Applied/Restored/Unmanaged settle; Gone ends the instance;
++            // Invalid input never becomes valid by waiting.
++            return false;
++    }
+ }
+ static inline VDTNiceAttempt VDTNiceAttemptFinished(VDTNiceAttempt state, double now,
+                                                    VDTNiceOutcome outcome, int error) {
+-    if (state.count < VDTNiceAttemptLimit) ++state.count;
+-    state.pending = state.count < VDTNiceAttemptLimit && VDTNiceFailureIsRetryable(outcome, error);
+-    state.due = state.pending ? now + (state.count == 1 ? 0.5 : 2.0) : 0;
++    if (state.count < VDTNiceAttemptCountCeiling) ++state.count;
++    state.pending = VDTNiceFailureIsRetryable(outcome, error);
++    state.due = state.pending ? now + VDTNiceBackoffDelay(state.count) : 0;
+     return state;
+ }
+ #endif
+diff --git a/VDTNicePolicy.c b/VDTNicePolicy.c
+index ab51a48..a1def36 100644
+--- a/VDTNicePolicy.c
++++ b/VDTNicePolicy.c
+@@ -33,6 +33,8 @@ static VDTNiceResult resultFor(VDTNiceOutcome outcome) {
+         .error = 0,
+         .observedValid = false,
+         .observedValue = 0,
++        .drift = false,
++        .driftValue = 0,
+     };
+     return result;
+ }
+@@ -146,9 +148,14 @@ static VDTNiceResult applyEnabled(pid_t pid,
+     if (!readCurrent(pid, record, operations, &result, &current)) return result;
+ 
+     bool wasCaptured = record->captured;
+-    if (wasCaptured && !valueIsKnown(record, current)) {
+-        result.outcome = VDTNiceConflict;
+-        return result;
++    // An external change (process itself, launchd Nice, another tweak) is
++    // drift for an enabled rule: keep the first original as the restore
++    // baseline and write the configured value again. The external value is
++    // reported, never promoted to an owned/original value.
++    bool drift = wasCaptured && current != desired && !valueIsKnown(record, current);
++    if (drift) {
++        result.drift = true;
++        result.driftValue = current;
+     }
+ 
+     // A no-op still has to durably capture the original value on first use.
+@@ -182,7 +189,7 @@ static VDTNiceResult applyEnabled(pid_t pid,
+     }
+     // Preserve the first original, but promote a currently observed known
+     // non-original value before replacing any older pending intent.
+-    if (current != intent.originalValue) {
++    if (!drift && current != intent.originalValue) {
+         intent.ownsValue = true;
+         intent.ownedValue = current;
+     }
+diff --git a/VDTNicePolicy.h b/VDTNicePolicy.h
+index 9210b76..3dadb88 100644
+--- a/VDTNicePolicy.h
++++ b/VDTNicePolicy.h
+@@ -47,6 +47,11 @@ typedef struct {
+     int error;
+     bool observedValid;
+     int observedValue;
++    // An enabled rule found a captured instance at a value Vedette neither
++    // recorded nor wrote (an external renice). It is re-asserted, never
++    // adopted as a new baseline; driftValue is the external value observed.
++    bool drift;
++    int driftValue;
+ } VDTNiceResult;
+ 
+ typedef struct {
+@@ -61,6 +66,9 @@ bool VDTNiceValueIsValid(int value);
+ bool VDTNiceRecordIsValid(const VDTNiceRecord *record);
+ 
+ // Applies or restores one nice transition. Callback errors are errno values.
++// Enabled: an unknown current value on a captured record is drift and is
++// re-asserted to the configured value; the first original stays the restore
++// baseline. Disabled: an unknown value is still a Conflict (never overwritten).
+ // A successful saveRecord(NULL, ...) removes persistent state. The caller's
+ // record is advanced only after a successful save; on removal it is zeroed.
+ VDTNiceResult VDTNiceTransition(pid_t pid,
+diff --git a/VDTNiceRuntime.h b/VDTNiceRuntime.h
+index e92c40c..5c2f186 100644
+--- a/VDTNiceRuntime.h
++++ b/VDTNiceRuntime.h
+@@ -4,7 +4,7 @@
+ #ifdef __cplusplus
+ extern "C" {
+ #endif
+-// All entry points are confined to the existing runningboardd serial queue.
++// All entry points are confined to the engine's serial queue (vedetted).
+ void vdt_nice_reload(NSDictionary *prefs);
+ void vdt_nice_reconcile(void);
+ void vdt_nice_apply(NSDictionary *target);
+@@ -12,6 +12,9 @@ void vdt_nice_publish(void);
+ // -1 means settled; otherwise a monotonic delay for one coalesced retry task.
+ NSTimeInterval vdt_nice_next_retry_delay(void);
+ BOOL vdt_nice_restore_all(void);
++// Low-frequency drift check over managed instances only; returns how many
++// instances were re-read. Never scans PIDs.
++NSUInteger vdt_nice_verify_managed(void);
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/VDTNiceRuntime.mm b/VDTNiceRuntime.mm
+index a368d00..cd2707c 100644
+--- a/VDTNiceRuntime.mm
++++ b/VDTNiceRuntime.mm
+@@ -100,7 +100,8 @@ static BOOL protectedRule(NSDictionary *rule) {
+     NSString *name = rule[@"sourceIdentifier"] ?: rule[@"identifier"];
+     NSUInteger type = [rule[@"sourceType"] ?: rule[@"type"] unsignedIntegerValue];
+     if (type == VDTConfigTypeApp) return [name isEqual:@"com.apple.Preferences"];
+-    if (type == VDTConfigTypeDaemon) return [name isEqual:@"launchd"] || [name isEqual:@"runningboardd"];
++    if (type == VDTConfigTypeDaemon) return [name isEqual:@"launchd"] || [name isEqual:@"runningboardd"] ||
++        [name isEqual:@"vedetted"];
+     return NO;
+ }
+ static NSDictionary *encodeRecord(const VDTNiceRecord *r) {
+@@ -179,6 +180,7 @@ static NSString *outcomeCode(VDTNiceOutcome outcome) {
+     BOOL paused;
+     BOOL loaded;
+     BOOL receiptDirty;
++    BOOL verifying;
+ }
+ - (void)reload:(NSDictionary *)prefs;
+ - (void)reconcile;
+@@ -187,6 +189,7 @@ static NSString *outcomeCode(VDTNiceOutcome outcome) {
+ - (NSTimeInterval)retryClock;
+ - (NSTimeInterval)nextRetryDelay;
+ - (BOOL)restoreAll;
++- (NSUInteger)verifyManaged;
+ - (int)save:(const VDTNiceRecord *)record target:(NSDictionary *)target;
+ @end
+ 
+@@ -288,7 +291,10 @@ static int writeStatusReceipt(VDTNiceStore *store, NSDictionary *receipt) {
+     }
+     if (error) { loadError = error; return; }
+     if (![raw isKindOfClass:NSDictionary.class] || !text(raw[@"boot"], 100)) { loadError = EINVAL; return; }
+-    if (![raw[@"boot"] isEqual:boot]) {
++    // A journal a pre-1.2.0 build wrote during THIS boot (kern.boottime token)
++    // is accepted exactly once and rewritten with the boot-session token.
++    BOOL migrateLegacy = VDTNiceBootTokenIsLegacyCurrent(raw[@"boot"]);
++    if (![raw[@"boot"] isEqual:boot] && !migrateLegacy) {
+         // A PID+start token is only meaningful within its boot. Never restore
+         // an old boot's baseline into a new boot, even if all numbers collide.
+         // Discard the stale journal before any entry validation: a record an
+@@ -318,7 +324,7 @@ static int writeStatusReceipt(VDTNiceStore *store, NSDictionary *receipt) {
+         }
+         validated[key] = @{@"target": target, @"record": encodeRecord(&r)};
+     }
+-    if (dropped) {
++    if (dropped || migrateLegacy) {
+         int saved = writePlist(&store, VDT_NICE_JOURNAL, @{@"version": @1, @"boot": boot, @"records": validated});
+         if (saved) { loadError = saved; return; }
+     }
+@@ -414,8 +420,27 @@ static int writeStatusReceipt(VDTNiceStore *store, NSDictionary *receipt) {
+     outcome[@"evidence"] = ((result.outcome == VDTNiceApplied || result.outcome == VDTNiceRestored) && result.observedValid)
+         ? (context.writeCalls ? @"written-verified" : @"matched-without-set") : @"execution-result";
+     if (r.captured) outcome[@"original"] = @(r.originalValue);
++    NSDictionary *previous = outcomes[key];
++    NSUInteger drifts = [previous[@"driftCount"] unsignedIntegerValue];
++    if (result.drift) {
++        // External change re-asserted: keep a bounded count for the receipt.
++        drifts = MIN(drifts + 1, (NSUInteger)1000000);
++        outcome[@"lastDriftValue"] = @(result.driftValue);
++        outcome[@"lastDriftAt"] = @(NSDate.date.timeIntervalSince1970);
++    } else if (previous[@"lastDriftAt"]) {
++        outcome[@"lastDriftValue"] = previous[@"lastDriftValue"];
++        outcome[@"lastDriftAt"] = previous[@"lastDriftAt"];
++    }
++    if (drifts) outcome[@"driftCount"] = @(drifts);
+     outcomes[key] = outcome;
+-    receiptDirty = YES;
++    // A periodic verification that found everything unchanged is not a new
++    // display result: no receipt rewrite and no UI notification per tick.
++    BOOL unchanged = verifying && previous && !result.drift &&
++        [previous[@"state"] isEqual:outcome[@"state"]] &&
++        [(previous[@"observed"] ?: NSNull.null) isEqual:(outcome[@"observed"] ?: NSNull.null)] &&
++        [(previous[@"original"] ?: NSNull.null) isEqual:(outcome[@"original"] ?: NSNull.null)] &&
++        [previous[@"retryPending"] isEqual:outcome[@"retryPending"]];
++    if (!unchanged) receiptDirty = YES;
+     // Bound failed/unmanaged observations as well as persistent records. Active
+     // recovery records are never evicted just to satisfy this cache bound.
+     if (outcomes.count > VDTNiceMaximumRecords) {
+@@ -475,6 +500,28 @@ static int writeStatusReceipt(VDTNiceStore *store, NSDictionary *receipt) {
+     // its verified host identity is necessary for a source-matching receipt.
+     [self runTarget:target enabled:enabled desired:[rule[@"value"] intValue]];
+ }
++// Drift check: only re-reads instances this engine already manages (journal
++// records) whose rule is still enabled. No PID scan, no LaunchServices. A
++// matching value costs identity + getpriority; a drifted value is rewritten.
++// Instances already waiting on a backoff deadline are left to that deadline.
++- (NSUInteger)verifyManaged {
++    [self load]; [self checkRestoreRequest];
++    if (loadError || store.directoryFD < 0 || paused) return 0;
++    NSUInteger checked = 0;
++    verifying = YES;
++    for (NSString *key in [records.allKeys copy]) {
++        NSDictionary *target = records[key][@"target"];
++        NSDictionary *rule = ruleForTarget(target, rules);
++        if (![rule[@"enabled"] boolValue] || protectedRule(rule)) continue;
++        NSString *attemptKey = [key stringByAppendingString:@":apply"];
++        if ([attemptStates[attemptKey][@"pending"] boolValue]) continue;
++        [attemptStates removeObjectForKey:attemptKey];
++        [self apply:target];
++        ++checked;
++    }
++    verifying = NO;
++    return checked;
++}
+ - (BOOL)restoreAll {
+     [attempted removeAllObjects]; [attemptStates removeAllObjects]; [goneCleanupStarted removeAllObjects];
+     [self load];
+@@ -540,7 +587,8 @@ static int writeStatusReceipt(VDTNiceStore *store, NSDictionary *receipt) {
+             if (failure) { ++pendingCount; state = current; error = [outcome[@"error"] intValue]; sawFailure = YES; }
+             else if (!sawFailure && ![current isEqual:@"target-not-running"]) state = current;
+             if (group.count == 1) {
+-                for (NSString *field in @[@"observed", @"original", @"observedAt", @"writeCalls", @"evidence"])
++                for (NSString *field in @[@"observed", @"original", @"observedAt", @"writeCalls", @"evidence",
++                                          @"driftCount", @"lastDriftValue", @"lastDriftAt"])
+                     if (outcome[field]) row[field] = outcome[field];
+                 NSDictionary *target = outcome[@"target"];
+                 row[@"pid"] = target[VDTTargetPidKey];
+@@ -588,3 +636,4 @@ void vdt_nice_apply(NSDictionary *target) { [coordinator() apply:target]; }
+ void vdt_nice_publish(void) { [coordinator() publish]; }
+ NSTimeInterval vdt_nice_next_retry_delay(void) { return [coordinator() nextRetryDelay]; }
+ BOOL vdt_nice_restore_all(void) { return [coordinator() restoreAll]; }
++NSUInteger vdt_nice_verify_managed(void) { return [coordinator() verifyManaged]; }
+diff --git a/VDTNiceShared.h b/VDTNiceShared.h
+index dcf34ce..1cf6e82 100644
+--- a/VDTNiceShared.h
++++ b/VDTNiceShared.h
+@@ -19,7 +19,13 @@ extern "C" {
+ BOOL VDTNiceParseValue(id value, int *result);
+ NSString *VDTNiceRuleKey(VDTConfigType type, NSString *identifier);
+ NSString *VDTNiceStateDirectory(void);
++// Boot identity for journals, removal requests and receipts: the
++// kern.bootsessionuuid string, or the legacy kern.boottime token only when the
++// UUID is unavailable. VDTNiceBootTokenIsLegacyCurrent() recognises a token a
++// pre-1.2.0 build wrote during THIS boot, so its journal migrates exactly once.
+ NSString *VDTNiceBootToken(void);
++NSString *VDTNiceLegacyBootToken(void);
++BOOL VDTNiceBootTokenIsLegacyCurrent(id token);
+ // Display receipts use the stable boot-session UUID when available. The legacy
+ // timeval token remains unchanged for recovery journals and removal handshakes.
+ // Old receipts without a session field still require an exact legacy match;
+diff --git a/VDTNiceShared.mm b/VDTNiceShared.mm
+index ecbb707..7fa558e 100644
+--- a/VDTNiceShared.mm
++++ b/VDTNiceShared.mm
+@@ -43,12 +43,25 @@ NSString *VDTNiceRuleKey(VDTConfigType type, NSString *identifier) {
+     return [NSString stringWithFormat:@"%lu:%@", (unsigned long)type, identifier];
+ }
+ NSString *VDTNiceStateDirectory(void) { return jbroot(@"/var/tmp/com.doimty.vedette.nice"); }
+-NSString *VDTNiceBootToken(void) {
++// Pre-1.2.0 journal/receipt/request token. kern.boottime moves when the
++// calendar clock is corrected, so it is only accepted once for migration.
++NSString *VDTNiceLegacyBootToken(void) {
+     struct timeval boot = {}; size_t length = sizeof(boot);
+     if (sysctlbyname("kern.boottime", &boot, &length, NULL, 0) || length != sizeof(boot) ||
+         boot.tv_sec <= 0 || boot.tv_usec < 0 || boot.tv_usec >= 1000000) return nil;
+     return [NSString stringWithFormat:@"%lld:%ld", (long long)boot.tv_sec, (long)boot.tv_usec];
+ }
++static NSString *niceReceiptBootSession(void);
++NSString *VDTNiceBootToken(void) {
++    // Stable for the whole boot, independent of NTP/manual clock changes.
++    // Systems without the UUID keep the legacy token (exact matching only).
++    return niceReceiptBootSession() ?: VDTNiceLegacyBootToken();
++}
++BOOL VDTNiceBootTokenIsLegacyCurrent(id token) {
++    if (![token isKindOfClass:NSString.class] || [token isEqual:VDTNiceBootToken()]) return NO;
++    NSString *legacy = VDTNiceLegacyBootToken();
++    return legacy && [token isEqual:legacy];
++}
+ static NSString *niceReceiptBootSession(void) {
+     char value[37] = {}; size_t length = sizeof(value);
+     int saved = errno;
+@@ -75,7 +88,10 @@ BOOL VDTNiceReceiptBootMatches(NSDictionary *receipt) {
+         return [session isKindOfClass:NSString.class] && [session isEqual:niceReceiptBootSession()];
+     }
+     id legacy = receipt[@"boot"];
+-    return [legacy isKindOfClass:NSString.class] && [legacy isEqual:VDTNiceBootToken()];
++    // Receipts without a session field: the current token, or a pre-1.2.0
++    // kern.boottime token from this same boot (exact match only).
++    return [legacy isKindOfClass:NSString.class] &&
++        ([legacy isEqual:VDTNiceBootToken()] || VDTNiceBootTokenIsLegacyCurrent(legacy));
+ }
+ static NSString *niceSection(VDTConfigType type) {
+     switch (type) {
+diff --git a/VDTProcessManager.mm b/VDTProcessManager.mm
+index f632983..ffc0207 100644
+--- a/VDTProcessManager.mm
++++ b/VDTProcessManager.mm
+@@ -150,6 +150,17 @@ static NSString *application_bundle_path_for_executable(NSString *executablePath
+     return nil;
+ }
+ 
++// Processes the engine must never touch, whatever a rule says: launchd, the
++// RunningBoard forwarder host, the engine daemon itself and Settings.
++static BOOL vdt_process_is_protected(pid_t pid, NSString *executablePath){
++    if (pid <= 1 || pid == getpid()) return YES;
++    if (!executablePath) return NO;
++    if ([executablePath isEqualToString:@"/usr/libexec/runningboardd"] ||
++        [executablePath isEqualToString:@"/sbin/launchd"]) return YES;
++    if ([executablePath.lastPathComponent isEqualToString:@"vedetted"]) return YES;
++    return [executablePath containsString:@"/Preferences.app/"];
++}
++
+ // Full executable path. Empty string when unavailable, never partial data.
+ static BOOL executable_path_for_pid(pid_t pid, char *buffer, uint32_t bufferSize){
+     return VDTCopyProcessInfoString(pid, buffer, bufferSize, proc_pidpath);
+@@ -524,6 +535,7 @@ static NSDictionary *target_for_pid(pid_t pid,
+     BOOL hasExecutablePath = executable_path_for_pid(pid, pathBuffer, sizeof(pathBuffer));
+     NSString *executablePath = hasExecutablePath ? [NSString stringWithUTF8String:pathBuffer] : nil;
+     if (executablePath.length == 0) executablePath = nil;
++    if (vdt_process_is_protected(pid, executablePath)) return nil;
+ 
+     char executableName[PROC_PIDPATHINFO_MAXSIZE];
+     BOOL hasExecutableName = hasExecutablePath &&
+@@ -830,6 +842,7 @@ static NSDictionary *nice_target_for_pid(pid_t pid, NSDictionary<NSString *, NSD
+     char pathBuffer[PROC_PIDPATHINFO_MAXSIZE];
+     NSString *path = executable_path_for_pid(pid, pathBuffer, sizeof(pathBuffer)) ?
+         [NSString stringWithUTF8String:pathBuffer] : nil;
++    if (vdt_process_is_protected(pid, path)) return nil;
+     VDTProcessInstanceToken token = {};
+     if (!process_instance_token_for_pid(pid, &token)) return nil;
+     NSString *extensionPath = VDTNearestBundlePath(path, @"appex");
+@@ -1000,6 +1013,7 @@ BOOL vdt_target_is_current(NSDictionary *rawTarget){
+ 
+ static bool policy_identity_current(pid_t pid, void *context){
+     NSDictionary *target = (__bridge NSDictionary *)context;
++    if (vdt_process_is_protected(pid, vdt_nonEmptyString(target[VDTTargetExecutablePathKey]))) return false;
+     return target_identity_is_current(target, pid);
+ }
+ 
+diff --git a/VDTResourceRuntime.h b/VDTResourceRuntime.h
+index 37f028f..1ae90dd 100644
+--- a/VDTResourceRuntime.h
++++ b/VDTResourceRuntime.h
+@@ -5,7 +5,8 @@
+ #ifdef __cplusplus
+ extern "C" {
+ #endif
+-// Confined to the existing runningboardd serial queue. No resident timer/scan.
++// Confined to the engine's serial queue (vedetted). The engine's drift timer
++// calls vdt_resource_verify_managed; the runtime itself owns no timer/scan.
+ void vdt_resource_reload(NSDictionary *prefs);
+ BOOL vdt_resource_apply(NSDictionary *target, const VDTMemoryRule *memory, const VDTJetsamRule *jetsam);
+ // Starts a display-only check batch. Enumeration success is not proof that all
+@@ -15,6 +16,12 @@ void vdt_resource_reconcile(NSArray<NSDictionary *> *targets);
+ void vdt_resource_publish(void);
+ NSTimeInterval vdt_resource_next_retry_delay(void);
+ BOOL vdt_resource_restore_all(void);
++// Re-reads only instances with a durable record and calls apply(target) for
++// each one not waiting on a backoff deadline. Returns how many kernel SETs ran.
++NSUInteger vdt_resource_verify_managed(NSArray<NSDictionary *> *targets, BOOL (^apply)(NSDictionary *target));
++NSUInteger vdt_resource_drift_corrections(void);
++// YES when any durable resource record belongs to this PID (any lifetime).
++BOOL vdt_resource_manages_pid(pid_t pid);
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/VDTResourceRuntime.mm b/VDTResourceRuntime.mm
+index 15e0af7..9fc367c 100644
+--- a/VDTResourceRuntime.mm
++++ b/VDTResourceRuntime.mm
+@@ -27,6 +27,9 @@ static int resourceScanError;
+ static NSNumber *resourceLastCheckAttempt;
+ static int resourceStoreError, resourceControlError;
+ static int32_t resourceDarwin;
++// Counters let a periodic verification publish only when something happened.
++static NSUInteger resourceExecutions, resourceDriftCorrections;
++static NSData *resourceLastPersisted;
+ static int32_t resourceDarwinMajor(void);
+ static double resourceNow(void) { return NSProcessInfo.processInfo.systemUptime; }
+ static BOOL resourceInteger(id value, long long low, long long high) {
+@@ -101,9 +104,13 @@ static BOOL resourcePersist(void) {
+     NSData *data = [NSPropertyListSerialization dataWithPropertyList:@{@"version": @1, @"boot": resourceBoot,
+         @"darwinMajor": @(resourceDarwin), @"records": resourceRecords ?: @{}} format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
+     if (!data || data.length > VDT_NICE_STORE_LIMIT) { resourceStoreError = EFBIG; return NO; }
++    // A periodic verification that matched every value must not rewrite an
++    // identical journal each tick. Only this engine writes the journal.
++    if (!resourceStoreError && resourceLastPersisted && [data isEqual:resourceLastPersisted]) return YES;
+     VDTNiceStore store;
+     int error = VDTNiceStoreOpen(VDTResourceStateDirectory().fileSystemRepresentation, 1, &store);
+     if (!error) { error = VDTNiceStoreWrite(&store, VDT_NICE_JOURNAL, data.bytes, data.length); VDTNiceStoreClose(&store); }
++    resourceLastPersisted = error ? nil : data;
+     resourceStoreError = error; return !error;
+ }
+ static NSDictionary *resourceRead(const char *name, int *error) {
+@@ -120,6 +127,7 @@ static NSDictionary *resourceRead(const char *name, int *error) {
+ static void resourceLoad(void) {
+     if (resourceLoaded) { if (resourceStoreError) resourcePersist(); return; }
+     resourceBoot = VDTNiceBootToken(); resourceDarwin = resourceDarwinMajor();
++    resourceLastPersisted = nil; // a fresh load always rewrites what it decides
+     resourceRecords = [NSMutableDictionary dictionary];
+     if (!resourceBoot || !VDTPolicyDarwinMajorIsKnown(resourceDarwin)) { resourceStoreError = ENOTSUP; return; }
+     int error = 0; NSDictionary *journal = resourceRead(VDT_NICE_JOURNAL, &error);
+@@ -127,8 +135,10 @@ static void resourceLoad(void) {
+     if (error || ![journal[@"version"] isEqual:@1] || !resourceText(journal[@"boot"], 80)) {
+         resourceStoreError = error ?: EINVAL; return;
+     }
+-    // Lifetime tokens from another boot cannot authorize restoration.
+-    if (![journal[@"boot"] isEqual:resourceBoot]) { resourceLoaded = resourcePersist(); return; }
++    // Lifetime tokens from another boot cannot authorize restoration. A journal
++    // a pre-1.2.0 build wrote during THIS boot (kern.boottime) migrates once.
++    BOOL migrateLegacy = VDTNiceBootTokenIsLegacyCurrent(journal[@"boot"]);
++    if (![journal[@"boot"] isEqual:resourceBoot] && !migrateLegacy) { resourceLoaded = resourcePersist(); return; }
+     id savedMajor = journal[@"darwinMajor"];
+     if (!resourceInteger(savedMajor, 21, INT32_MAX) || [savedMajor intValue] != resourceDarwin) {
+         resourceStoreError = EINVAL; return;
+@@ -144,6 +154,7 @@ static void resourceLoad(void) {
+         checked[key] = [raw mutableCopy];
+     }
+     resourceRecords = checked; resourceLoaded = YES; resourceStoreError = 0;
++    if (migrateLegacy) resourcePersist();
+ }
+ // Only an observed different start token or ESRCH proves an old lifetime gone.
+ // An unavailable path/permission read must retain pending restoration evidence.
+@@ -308,12 +319,19 @@ static void resourceSuspendUnobservedDue(NSString *instance, VDTResourceRestoreS
+         [resourceDue removeObjectForKey:key];
+     }
+ }
++// Exponential backoff (0.5s doubling, capped at 60s) with no permanent give-up:
++// a side keeps retrying until its instance exits or the configuration reloads.
++static double resourceBackoffDelay(NSUInteger count) {
++    double delay = 0.5;
++    for (NSUInteger step = 1; step < count && delay < 60.0; ++step) delay *= 2;
++    return MIN(delay, 60.0);
++}
+ static void resourceRetry(NSString *key, int error) {
+-    NSUInteger count = [resourceAttempts[key] unsignedIntegerValue];
+-    if (count < 3 && error != EPERM && error != EACCES && error != ENOTSUP && error != EINVAL)
+-        resourceDue[key] = @(resourceNow() + (count == 1 ? 0.5 : 2.0));
+-    else [resourceDue removeObjectForKey:key];
++    (void)error; // permission and transient failures alike back off
++    NSUInteger count = MAX((NSUInteger)1, [resourceAttempts[key] unsignedIntegerValue]);
++    resourceDue[key] = @(resourceNow() + resourceBackoffDelay(count));
+ }
++static NSUInteger resourceNextAttemptCount(NSUInteger count) { return MIN(count + 1, (NSUInteger)64); }
+ static id resourceObserve(const VDTResourceBackend *backend, VDTResourceSystemContext *context, pid_t pid, BOOL memory) {
+     if (memory) {
+         VDTMemlimitPair pair = {};
+@@ -347,8 +365,9 @@ static BOOL resourceExecuteSide(NSDictionary *target, NSMutableDictionary *recor
+     int readError = errno;
+     NSNumber *readRecordedAt = resourceReceiptTime();
+     if (!current) {
+-        if (count < 3) resourceAttempts[attemptKey] = @(count + 1);
++        resourceAttempts[attemptKey] = @(resourceNextAttemptCount(count));
+         resourceRetry(attemptKey, readError ?: EIO);
++        ++resourceExecutions; // a failed read is a new result worth publishing
+         detail[name] = @"read-failed";
+         detail[[name stringByAppendingString:@"Error"]] = @(readError ?: EIO);
+         detail[[name stringByAppendingString:@"ExecutionSkip"]] = @(VDTApplySkipReadbackFailed);
+@@ -395,8 +414,15 @@ static BOOL resourceExecuteSide(NSDictionary *target, NSMutableDictionary *recor
+         detail[[name stringByAppendingString:@"Evidence"]] = @"matched-without-set";
+         [resourceAttempts removeObjectForKey:attemptKey]; return resourcePersist();
+     }
+-    if (count >= 3) { detail[name] = @"pending"; return NO; }
+-    resourceAttempts[attemptKey] = @(count + 1);
++    resourceAttempts[attemptKey] = @(resourceNextAttemptCount(count));
++    // A verified side that moved away from what we wrote (e.g. RunningBoard
++    // re-banding on a foreground/background transition) is drift: re-apply,
++    // keep the first original, and record what was observed.
++    if (!restore && [side[@"phase"] isEqual:@"verified"] && side[@"last"] && ![current isEqual:side[@"last"]]) {
++        detail[[name stringByAppendingString:@"DriftObserved"]] = current;
++        ++resourceDriftCorrections;
++    }
++    ++resourceExecutions;
+     // Write-ahead journal: keep the first original across rule changes. If the
+     // durable save fails, neither SET may run. Power-loss atomicity is not CAS.
+     side[@"phase"] = restore ? @"restore-pending" : @"pending"; side[@"wanted"] = wanted;
+@@ -707,6 +733,30 @@ BOOL vdt_resource_restore_all(void) {
+         vdt_resource_apply(resourceRecords[instance][@"target"], NULL, NULL);
+     return resourceLoaded && !resourceStoreError && !resourceControlError && resourceRecords.count == 0;
+ }
++NSUInteger vdt_resource_verify_managed(NSArray<NSDictionary *> *targets, BOOL (^apply)(NSDictionary *target)) {
++    // Drift check: only instances with a durable record (values this engine
++    // wrote) are re-read; a side waiting on a backoff deadline is left alone.
++    NSUInteger before = resourceExecutions;
++    for (NSDictionary *target in targets) {
++        NSDictionary *bound = resourceBound(target);
++        if (!bound) continue;
++        NSString *instance = resourceInstance(bound);
++        if (!resourceRecords[instance]) continue;
++        BOOL waiting = NO;
++        NSString *prefix = [instance stringByAppendingString:@":"];
++        for (NSString *key in resourceDue)
++            if ([key hasPrefix:prefix] && [resourceDue[key] doubleValue] > resourceNow()) { waiting = YES; break; }
++        if (waiting) continue;
++        apply(target);
++    }
++    return resourceExecutions - before;
++}
++NSUInteger vdt_resource_drift_corrections(void) { return resourceDriftCorrections; }
++BOOL vdt_resource_manages_pid(pid_t pid) {
++    NSString *prefix = [NSString stringWithFormat:@"%d:", pid];
++    for (NSString *instance in resourceRecords) if ([instance hasPrefix:prefix]) return YES;
++    return NO;
++}
+ NSTimeInterval vdt_resource_next_retry_delay(void) {
+     double minimum = INFINITY;
+     for (NSNumber *deadline in resourceDue.allValues) minimum = MIN(minimum, deadline.doubleValue);
+diff --git a/VDTResourceSystemBackend.mm b/VDTResourceSystemBackend.mm
+index 69c0255..3fd0aa7 100644
+--- a/VDTResourceSystemBackend.mm
++++ b/VDTResourceSystemBackend.mm
+@@ -31,7 +31,8 @@ static bool identity(void *opaque, pid_t pid) {
+     NSDictionary *target = context ? context->target : nil;
+     if (!target || [target[VDTTargetPidKey] intValue] != pid || pid <= 1 || pid == getpid()) { errno = EINVAL; return false; }
+     NSString *path = target[VDTTargetExecutablePathKey], *name = target[VDTTargetNameKey];
+-    if ([path isEqual:@"/usr/libexec/runningboardd"] || [name isEqual:@"com.apple.Preferences"] ||
++    if ([path isEqual:@"/usr/libexec/runningboardd"] || [path isEqual:@"/sbin/launchd"] ||
++        [[path lastPathComponent] isEqual:@"vedetted"] || [name isEqual:@"com.apple.Preferences"] ||
+         [path containsString:@"/Preferences.app/"]) { errno = EPERM; return false; }
+     if (!vdt_target_is_current(target)) { errno = ESTALE; return false; }
+     return true;
+diff --git a/Vedette.xm b/Vedette.xm
+index 17d2277..ea194fd 100644
+--- a/Vedette.xm
++++ b/Vedette.xm
+@@ -2,45 +2,40 @@
+ //
+ //  This file is subject to the terms and conditions defined in
+ //  file 'LICENSE', which is part of this source code package.
+-
+-#import "Common.h"
+-#import "VDTProcessManager.h"
+-#import "VDTShared.h"
+-#import "VDTProbe.h"
++//
++// Since 1.2.0 this dylib is only an event forwarder. The policy engine (prefs,
++// CPU/nice/memory/jetsam, journals, receipts) runs in the root launch daemon
++// vedetted (VDTEngine.mm). Nothing here reads prefs, scans PIDs or calls a
++// policy syscall, so a bug here cannot take a policy decision inside
++// runningboardd or any other injected process.
++
++#import <Foundation/Foundation.h>
++#import <objc/runtime.h>
++#import <objc/message.h>
+ #import "VDTProcessIdentity.h"
+-#import "VDTNiceRuntime.h"
+-#import "VDTNiceShared.h"
+-#import "VDTResourceRuntime.h"
+-#import "VDTResourceShared.h"
+-
++#include <libproc/libproc.h>
+ #include <limits.h>
+ #include <notify.h>
++#include <string.h>
+ #include <unistd.h>
+ 
+-#pragma mark - Serial queue for prefs/monitoring work
+-// All prefs reload and process scanning work is serialized here to prevent
+-// concurrent reloadPrefs calls from racing on PID lookups and syscalls.
+-
+-static dispatch_queue_t vedette_serial_queue(){
+-    static dispatch_once_t once;
+-    static dispatch_queue_t q;
+-    dispatch_once(&once, ^{
+-        q = dispatch_queue_create("com.udevs.vedette.serial", DISPATCH_QUEUE_SERIAL);
+-    });
+-    return q;
+-}
++// Names shared with the engine (Common.h / VDTEngine.h); kept literal here so
++// the forwarder links nothing from the engine.
++#define NOTIFY_PID_NN "com.udevs.vedette.notify-pid"
++#define VDT_PROCESS_STATE_NN "com.doimty.vedette.process-state"
++#define VDT_FORWARDER_READY_NN "com.doimty.vedette.forwarder-ready"
+ 
+ #pragma mark - Darwin notification helpers
+ 
+-// PID state is only a fast path. Darwin notifications may coalesce, so
+-// runningboardd also performs a debounced scan for configured instances that
+-// were not represented by the last state value.
++// PID state is only a fast path. Darwin notifications may coalesce, so the
++// engine also performs a debounced scan for configured instances that were
++// not represented by the last state value, plus a periodic catch-up scan.
+ static void notify_new_pid(const char *notificationName, uint64_t pid){
+     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
+         int token = 0;
+         if (notify_register_check(notificationName, &token) == NOTIFY_STATUS_OK) {
+             // State is optional acceleration. The name-only post still triggers
+-            // runningboardd's full catch-up scan if state storage fails.
++            // the engine's full catch-up scan if state storage fails.
+             notify_set_state(token, pid);
+             notify_cancel(token);
+         }
+@@ -48,445 +43,78 @@ static void notify_new_pid(const char *notificationName, uint64_t pid){
+     });
+ }
+ 
+-#pragma mark runningboardd
+-
+-static int notify_pid_token;
+-static BOOL launch_catch_up_scheduled;
++#pragma mark - runningboardd forwarder
+ 
+-static NSMutableSet<NSString *> *tracked_process_instances(){
++// One private serial queue: the hook never does IPC on RunningBoard's own
++// queue/lock, only an async enqueue of a pid.
++static dispatch_queue_t forwarder_queue(void){
+     static dispatch_once_t once;
+-    static NSMutableSet<NSString *> *instances;
++    static dispatch_queue_t queue;
+     dispatch_once(&once, ^{
+-        instances = [NSMutableSet set];
++        queue = dispatch_queue_create("com.doimty.vedette.forwarder",
++            dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
+     });
+-    return instances;
+-}
+-
+-static NSMutableDictionary<NSString *, NSDictionary *> *managed_process_targets(){
+-    static dispatch_once_t once;
+-    static NSMutableDictionary<NSString *, NSDictionary *> *targets;
+-    dispatch_once(&once, ^{
+-        targets = [NSMutableDictionary dictionary];
++    return queue;
++}
++
++static int process_state_token = NOTIFY_TOKEN_INVALID;
++static pid_t last_forwarded_pid;
++static uint64_t last_forwarded_at;
++
++static void forward_process_state(pid_t pid){
++    if (pid <= 1 || process_state_token == NOTIFY_TOKEN_INVALID) return;
++    dispatch_async(forwarder_queue(), ^{
++        // Coalesce bursts for the same pid (several assertions settle in a
++        // row); the engine re-reads the kernel anyway.
++        uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
++        if (pid == last_forwarded_pid && now - last_forwarded_at < 50 * NSEC_PER_MSEC) return;
++        last_forwarded_pid = pid; last_forwarded_at = now;
++        notify_set_state(process_state_token, (uint64_t)pid);
++        notify_post(VDT_PROCESS_STATE_NN);
+     });
+-    return targets;
+ }
+ 
+-// This snapshot is confined to vedette_serial_queue. It contains only the
+-// validated configuration, never a PID-lifetime proof; target identity is
+-// still rechecked immediately before each policy syscall.
+-static NSArray<NSDictionary *> *normalized_configs_snapshot;
+-static NSArray<NSDictionary *> *normalized_resource_rules_snapshot;
+-static NSDictionary<NSString *, NSDictionary *> *normalized_nice_rules_snapshot;
+-
+-static NSArray<NSDictionary *> *current_normalized_configs_sync(void){
+-    if (!normalized_configs_snapshot){
+-        normalized_configs_snapshot = [vdt_configs_from_prefs(VDTGetPrefs()) copy];
+-    }
+-    return normalized_configs_snapshot;
+-}
+-
+-static NSArray<NSDictionary *> *current_normalized_resource_rules_sync(void){
+-    if (!normalized_resource_rules_snapshot){
+-        normalized_resource_rules_snapshot = [vdt_resource_rules_from_prefs(VDTResourceReadPreferences()) copy];
+-    }
+-    return normalized_resource_rules_snapshot;
+-}
+-
+-static NSDictionary<NSString *, NSDictionary *> *current_normalized_nice_rules_sync(void){
+-    if (!normalized_nice_rules_snapshot){
+-        normalized_nice_rules_snapshot = [VDTNiceRulesFromPrefs(VDTGetPrefs()) copy];
++static pid_t rb_process_pid(id process){
++    static SEL selector;
++    if (!selector) selector = sel_registerName("rbs_pid");
++    if (!process || ![process respondsToSelector:selector]) return 0;
++    return ((int (*)(id, SEL))objc_msgSend)(process, selector);
++}
++
++// Optional hook. RunningBoard applies a process's resolved state (role,
++// jetsam band, memory limit) in -[RBProcess _applyState:] on iOS 14/15. When
++// the class or selector is missing the engine's drift check is the fallback.
++%group VDTRunningBoardStateForwarder
++%hook RBProcess
++- (void)_applyState:(id)state {
++    %orig;
++    @try {
++        forward_process_state(rb_process_pid(self));
++    } @catch (NSException *exception) {
++        // Never let forwarding affect RunningBoard.
+     }
+-    return normalized_nice_rules_snapshot;
+ }
++%end
++%end
+ 
+-static NSString *target_instance_key(NSDictionary *target){
+-    NSNumber *pid = [target[VDTTargetPidKey] isKindOfClass:[NSNumber class]] ? target[VDTTargetPidKey] : nil;
+-    NSNumber *seconds = [target[VDTTargetStartSecondsKey] isKindOfClass:[NSNumber class]] ? target[VDTTargetStartSecondsKey] : nil;
+-    NSNumber *microseconds = [target[VDTTargetStartMicrosecondsKey] isKindOfClass:[NSNumber class]] ? target[VDTTargetStartMicrosecondsKey] : nil;
+-    NSString *identity = [target[VDTTargetExecutablePathKey] isKindOfClass:[NSString class]] ? target[VDTTargetExecutablePathKey] : nil;
+-    if (!identity) {
+-        identity = [target[VDTTargetProcCommKey] isKindOfClass:[NSString class]] ? target[VDTTargetProcCommKey] : nil;
++static void install_runningboard_forwarder(void){
++    if (notify_register_check(VDT_PROCESS_STATE_NN, &process_state_token) != NOTIFY_STATUS_OK) {
++        process_state_token = NOTIFY_TOKEN_INVALID;
+     }
+-    if (pid.intValue <= 0 || !seconds || !microseconds || identity.length == 0) return nil;
+-
+-    return [NSString stringWithFormat:@"%d:%llu:%llu:%@",
+-            pid.intValue,
+-            seconds.unsignedLongLongValue,
+-            microseconds.unsignedLongLongValue,
+-            identity];
+-}
+-
+-static BOOL target_has_enabled_policy(NSDictionary *target){
+-    NSNumber *policy = [target[VDTConfigPolicyKey] isKindOfClass:[NSNumber class]] ? target[VDTConfigPolicyKey] : nil;
+-    if (!policy) return NO;
+-
+-    VDTViolationPolicy value = (VDTViolationPolicy)policy.unsignedLongValue;
+-    return value == VDTViolationPolicyMonitorAndTerminate ||
+-        value == VDTViolationPolicyThrottle;
+-}
+-
+-static void apply_launch_target_if_needed(NSDictionary *target){
+-    // CPU/resource dedup stays independent of the nice target pipeline.
+-    NSString *instanceKey = target_instance_key(target);
+-    if (!instanceKey || [tracked_process_instances() containsObject:instanceKey]) return;
+-
+-    // A newly launched disabled target starts from system defaults. If this
+-    // instance was previously managed, however, explicitly retire that policy.
+-    if (!target_has_enabled_policy(target)) {
+-        if (!managed_process_targets()[instanceKey] || vdt_apply_target(target)) {
+-            [managed_process_targets() removeObjectForKey:instanceKey];
+-            [tracked_process_instances() addObject:instanceKey];
+-        }
+-        return;
+-    }
+-
+-    // Record every target that may have been touched, including a partial
+-    // transition, so deleting its config can still trigger a later restore.
+-    managed_process_targets()[instanceKey] = target;
+-    if (vdt_apply_target(target)) {
+-        [tracked_process_instances() addObject:instanceKey];
+-    }
+-}
+-
+-static NSString *config_identity_key(NSNumber *type, NSString *identifier){
+-    if (![type isKindOfClass:[NSNumber class]] ||
+-        ![identifier isKindOfClass:[NSString class]] || identifier.length == 0) {
+-        return nil;
+-    }
+-    return [NSString stringWithFormat:@"%lu:%@", (unsigned long)type.unsignedLongValue, identifier];
+-}
+-
+-static NSSet<NSString *> *active_config_keys(NSArray<NSDictionary *> *configs){
+-    NSMutableSet<NSString *> *keys = [NSMutableSet set];
+-    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+-    for (NSDictionary *config in configs) {
+-        NSString *key = config_identity_key(config[VDTConfigTypeKey], config[VDTConfigIdentifierKey]);
+-        if (!key || [seen containsObject:key]) continue;
+-        [seen addObject:key];
+-
+-        NSNumber *enabled = [config[VDTConfigEnabledKey] isKindOfClass:[NSNumber class]] ?
+-            config[VDTConfigEnabledKey] : nil;
+-        if (enabled.boolValue) [keys addObject:key];
+-    }
+-    return keys;
+-}
+-
+-static void retire_targets_without_active_config(NSArray<NSDictionary *> *configs){
+-    NSSet<NSString *> *activeKeys = active_config_keys(configs);
+-    for (NSString *instanceKey in [managed_process_targets().allKeys copy]) {
+-        NSDictionary *oldTarget = managed_process_targets()[instanceKey];
+-        if (!vdt_target_instance_is_current(oldTarget)) {
+-            [managed_process_targets() removeObjectForKey:instanceKey];
+-            [tracked_process_instances() removeObject:instanceKey];
+-            continue;
+-        }
+-
+-        NSString *configKey = config_identity_key(oldTarget[VDTConfigTypeKey],
+-                                                   oldTarget[VDTTargetNameKey]);
+-        if (configKey && [activeKeys containsObject:configKey]) continue;
+-
+-        if (!vdt_target_is_current(oldTarget)) {
+-            // The PID lifetime still matches, but identity is temporarily
+-            // unavailable or changed. Keep the record and retry; never clean a
+-            // target whose bound executable cannot be proved current.
+-            continue;
+-        }
+-
+-        NSMutableDictionary *restoreTarget = [oldTarget mutableCopy];
+-        // Resource intents are not re-applied from a retire pass. Revert
+-        // records arrive with the write channel (M6 enablement); until then
+-        // the resource stage settles as a no-op instead of guessing a restore.
+-        [restoreTarget removeObjectForKey:VDTTargetMemoryRuleKey];
+-        [restoreTarget removeObjectForKey:VDTTargetJetsamRuleKey];
+-        restoreTarget[VDTConfigPercentageKey] = @0;
+-        restoreTarget[VDTConfigIntervalKey] = @0;
+-        restoreTarget[VDTConfigPolicyKey] = @(VDTViolationPolicyNone);
+-        if (vdt_apply_target(restoreTarget)) {
+-            [managed_process_targets() removeObjectForKey:instanceKey];
+-            [tracked_process_instances() removeObject:instanceKey];
+-        }
+-    }
+-}
+-
+-// One coalesced retry task, never a resident timer or repeated PID scan.
+-static BOOL nice_retry_scheduled;
+-static NSUInteger nice_retry_generation;
+-static void invalidate_nice_retry_sync(void){
+-    ++nice_retry_generation;
+-    nice_retry_scheduled = NO;
+-}
+-static void schedule_nice_retry_sync(void){
+-    NSTimeInterval delay = vdt_nice_next_retry_delay();
+-    if (nice_retry_scheduled || delay < 0) return;
+-    nice_retry_scheduled = YES;
+-    NSUInteger generation = nice_retry_generation;
+-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(MAX(0.05, delay) * NSEC_PER_SEC)),
+-                   vedette_serial_queue(), ^{
+-        if (generation != nice_retry_generation) return;
+-        nice_retry_scheduled = NO;
+-        vdt_nice_reconcile();
+-        vdt_nice_publish();
+-        schedule_nice_retry_sync();
+-    });
+-}
+-
+-static void apply_nice_targets_sync(NSArray<NSDictionary *> *targets){
+-    // Never send these identity-only targets through vdt_apply_target: a
+-    // nice-only rule must neither clear CPU limits nor replace CPU inheritance.
+-    for (NSDictionary *target in targets) vdt_nice_apply(target);
+-    schedule_nice_retry_sync();
+-}
+-
+-// Resource work never passes through CPU's launch dedup. Retries reuse only
+-// resolved metadata; every backend operation still proves the live identity.
+-static NSArray<NSDictionary *> *resource_retry_targets;
+-static BOOL resource_retry_scheduled;
+-static NSUInteger resource_retry_generation;
+-static void invalidate_resource_retry_sync(void){
+-    ++resource_retry_generation;
+-    resource_retry_scheduled = NO;
+-    resource_retry_targets = nil; // never replay target intents from an earlier configuration
+-}
+-static void schedule_resource_retry_sync(void){
+-    NSTimeInterval delay = vdt_resource_next_retry_delay();
+-    if (resource_retry_scheduled || delay < 0) return;
+-    resource_retry_scheduled = YES;
+-    NSUInteger generation = resource_retry_generation;
+-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(MAX(0.05, delay) * NSEC_PER_SEC)),
+-                   vedette_serial_queue(), ^{
+-        if (generation != resource_retry_generation) return;
+-        resource_retry_scheduled = NO;
+-        vdt_resource_begin_check(resource_retry_targets ?: @[], NO, 0);
+-        vdt_resource_reconcile(resource_retry_targets ?: @[]);
+-        for (NSDictionary *target in resource_retry_targets) vdt_apply_resource_target(target);
+-        vdt_resource_publish();
+-        schedule_resource_retry_sync();
+-    });
+-}
+-static void apply_resource_targets_sync(NSArray<NSDictionary *> *targets, BOOL fullSnapshot, BOOL enumerationComplete, int scanError){
+-    if (fullSnapshot || targets.count || scanError) vdt_resource_begin_check(targets, enumerationComplete, scanError);
+-    if (fullSnapshot) {
+-        resource_retry_targets = [targets copy];
+-        vdt_resource_reconcile(targets);
++    Class processClass = objc_getClass("RBProcess");
++    SEL applyState = sel_registerName("_applyState:");
++    Method method = processClass ? class_getInstanceMethod(processClass, applyState) : NULL;
++    const char *types = method ? method_getTypeEncoding(method) : NULL;
++    // Hook only the exact shape we expect: void return, one object argument.
++    if (process_state_token != NOTIFY_TOKEN_INVALID && types && types[0] == 'v' &&
++        method_getNumberOfArguments(method) == 3 &&
++        [processClass instancesRespondToSelector:sel_registerName("rbs_pid")]) {
++        %init(VDTRunningBoardStateForwarder);
+     } else {
+-        NSMutableDictionary *byInstance = [NSMutableDictionary dictionary];
+-        for (NSDictionary *target in resource_retry_targets) {
+-            NSString *key = target_instance_key(target); if (key) byInstance[key] = target;
+-        }
+-        for (NSDictionary *target in targets) {
+-            NSString *key = target_instance_key(target); if (key) byInstance[key] = target;
+-        }
+-        resource_retry_targets = byInstance.allValues;
+-    }
+-    for (NSDictionary *target in targets) vdt_apply_resource_target(target);
+-    vdt_resource_publish();
+-    schedule_resource_retry_sync();
+-}
+-
+-static void reconcile_unreported_processes_sync(){
+-    NSArray<NSDictionary *> *configs = current_normalized_configs_sync();
+-    BOOL scanComplete = NO; int scanError = 0;
+-    NSArray<NSDictionary *> *targets = vdt_resolve_targets_checked(configs, current_normalized_resource_rules_sync(), &scanComplete, &scanError);
+-    NSMutableSet<NSString *> *liveInstances = [NSMutableSet set];
+-
+-    retire_targets_without_active_config(configs);
+-    vdt_nice_reconcile();
+-    apply_nice_targets_sync(vdt_nice_resolve_targets_from_rules(current_normalized_nice_rules_sync()));
+-    for (NSDictionary *target in targets) {
+-        NSString *instanceKey = target_instance_key(target);
+-        if (instanceKey) [liveInstances addObject:instanceKey];
+-        apply_launch_target_if_needed(target);
++        NSLog(@"Vedette: RunningBoard state hook unavailable; engine drift check covers it.");
+     }
+-
+-    // Forget exited instances so a reused PID with a new start-time token is
+-    // independently eligible on the next launch signal.
+-    [tracked_process_instances() intersectSet:liveInstances];
+-    apply_resource_targets_sync(targets, YES, scanComplete, scanError);
+-    vdt_nice_publish();
+-}
+-
+-static void schedule_launch_catch_up_sync(){
+-    if (launch_catch_up_scheduled) return;
+-    launch_catch_up_scheduled = YES;
+-
+-    // The reported PID was already handled by the fast path. One trailing scan
+-    // covers PIDs whose shared state was overwritten and launches coalesced
+-    // during this burst; a second, immediate full scan per launch only doubled
+-    // proc_listpids + LaunchServices work inside runningboardd.
+-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC),
+-                   vedette_serial_queue(), ^{
+-        launch_catch_up_scheduled = NO;
+-        reconcile_unreported_processes_sync();
+-    });
+-}
+-
+-static void handle_reported_pid_sync(pid_t pid){
+-    NSArray<NSDictionary *> *configs = current_normalized_configs_sync();
+-    NSArray<NSDictionary *> *targets = vdt_targets_for_pid(pid, configs, current_normalized_resource_rules_sync());
+-    NSArray<NSDictionary *> *niceTargets = vdt_nice_targets_for_pid_from_rules(pid, current_normalized_nice_rules_sync());
+-    apply_nice_targets_sync(niceTargets);
+-
+-    if (targets.count == 0 && niceTargets.count == 0) {
+-        VDTProbeRecord(@"runningboardd.receivedNewProcSkipped", @{
+-            @"pid": @(pid),
+-            @"reason": @"notConfigured"
+-        });
+-    } else if (targets.count) {
+-        apply_launch_target_if_needed(targets.firstObject);
+-    }
+-    apply_resource_targets_sync(targets, NO, NO, 0);
+-    schedule_launch_catch_up_sync();
+-}
+-
+-// Core prefs reload logic. Must be called on vedette_serial_queue.
+-static void reloadPrefsSync(){
+-    NSDictionary *newPrefs = getPrefs();
+-    NSArray<NSDictionary *> *configs = vdt_configs_from_prefs(newPrefs);
+-    NSDictionary *resourcePrefs = VDTResourceReadPreferences();
+-    NSArray<NSDictionary *> *resourceRules = vdt_resource_rules_from_prefs(resourcePrefs);
+-    VDTSetPrefs(newPrefs);
+-    normalized_configs_snapshot = [configs copy];
+-    normalized_resource_rules_snapshot = [resourceRules copy];
+-    normalized_nice_rules_snapshot = [VDTNiceRulesFromPrefs(newPrefs) copy];
+-    invalidate_nice_retry_sync();
+-    vdt_nice_reload(newPrefs);
+-    invalidate_resource_retry_sync();
+-    vdt_resource_reload(resourcePrefs);
+-
+-    BOOL scanComplete = NO; int scanError = 0;
+-    NSArray<NSDictionary *> *targets = vdt_resolve_targets_checked(configs, resourceRules, &scanComplete, &scanError);
+-    HBLogDebug(@"Vedette configs: %@", configs);
+-    HBLogDebug(@"Vedette targets: %@", targets);
+-
+-    retire_targets_without_active_config(configs);
+-    vdt_nice_reconcile();
+-    apply_nice_targets_sync(vdt_nice_resolve_targets_from_rules(current_normalized_nice_rules_sync()));
+-    [tracked_process_instances() removeAllObjects];
+-    for (NSDictionary *target in targets) {
+-        NSString *instanceKey = target_instance_key(target);
+-        if (!instanceKey) continue;
+-
+-        BOOL enabled = target_has_enabled_policy(target);
+-        BOOL success = YES;
+-        if (enabled) {
+-            managed_process_targets()[instanceKey] = target;
+-            success = vdt_apply_target(target);
+-        } else if (managed_process_targets()[instanceKey]) {
+-            success = vdt_apply_target(target);
+-            if (success) [managed_process_targets() removeObjectForKey:instanceKey];
+-        }
+-        if (success) [tracked_process_instances() addObject:instanceKey];
+-    }
+-    apply_resource_targets_sync(targets, YES, scanComplete, scanError);
+-    vdt_nice_publish();
+-}
+-
+-// Async wrapper — safe to call from any context (CFNotificationCallback, etc.)
+-static void reloadPrefs(){
+-    dispatch_async(vedette_serial_queue(), ^{
+-        reloadPrefsSync();
+-    });
+-}
+-
+-static void restoreAllMonitors(){
+-    dispatch_async(vedette_serial_queue(), ^{
+-        // Nice restore follows the CURRENT saved settings, never a public
+-        // notification alone. Its durable records do not depend on the CPU temp file.
+-        NSDictionary *prefs = getPrefs();
+-        invalidate_nice_retry_sync();
+-        vdt_nice_reload(prefs);
+-        vdt_nice_reconcile();
+-        apply_nice_targets_sync(vdt_nice_resolve_targets(prefs));
+-        vdt_nice_publish();
+-        // Force every entry from the uninstall snapshot to disabled, so each
+-        // resolved target takes the restore path and hands the process back to
+-        // the system. The previous implementation inferred app-vs-daemon from an
+-        // index comparison that mis-typed daemon entries whenever both sections
+-        // were populated.
+-        NSArray<NSDictionary *> *configs = vdt_configs_from_prefs(getTempPrefs());
+-        NSMutableArray<NSDictionary *> *restoreConfigs = [NSMutableArray array];
+-        for (NSDictionary *config in configs){
+-            NSMutableDictionary *restore = [config mutableCopy];
+-            restore[VDTConfigEnabledKey] = @NO;
+-            [restoreConfigs addObject:restore];
+-        }
+-
+-        vdt_apply_targets(vdt_resolve_targets(restoreConfigs, vdt_resource_rules_from_prefs(getTempPrefs())));
+-        [tracked_process_instances() removeAllObjects];
+-        [managed_process_targets() removeAllObjects];
+-        invalidate_resource_retry_sync();
+-        NSDictionary *resourcePrefs = VDTResourceReadPreferences();
+-        vdt_resource_reload(resourcePrefs);
+-        BOOL scanComplete = NO; int scanError = 0;
+-        NSArray *resourceTargets = vdt_resolve_targets_checked(vdt_configs_from_prefs(prefs),
+-            vdt_resource_rules_from_prefs(resourcePrefs), &scanComplete, &scanError);
+-        apply_resource_targets_sync(resourceTargets, YES, scanComplete, scanError);
+-
+-        [[NSFileManager defaultManager] removeItemAtPath:PREFS_PATH_TMP error:nil];
+-    });
+-}
+-
+-static void prefsChangedCallback(CFNotificationCenterRef center,
+-                                 void *observer,
+-                                 CFStringRef name,
+-                                 const void *object,
+-                                 CFDictionaryRef userInfo){
+-    (void)center;
+-    (void)observer;
+-    (void)name;
+-    (void)object;
+-    (void)userInfo;
+-    reloadPrefs();
+-}
+-
+-static void restoreAllMonitorsCallback(CFNotificationCenterRef center,
+-                                       void *observer,
+-                                       CFStringRef name,
+-                                       const void *object,
+-                                       CFDictionaryRef userInfo){
+-    (void)center;
+-    (void)observer;
+-    (void)name;
+-    (void)object;
+-    (void)userInfo;
+-    restoreAllMonitors();
+-}
+-
+-// Explicit nice-only retry. One bounded event debounce; never a polling loop,
+-// and never calls the CPU policy execution path.
+-static BOOL nice_refresh_scheduled;
+-static void niceRefreshCallback(CFNotificationCenterRef center, void *observer,
+-                                CFStringRef name, const void *object, CFDictionaryRef userInfo){
+-    (void)center; (void)observer; (void)name; (void)object; (void)userInfo;
+-    dispatch_async(vedette_serial_queue(), ^{
+-        if (nice_refresh_scheduled) return;
+-        nice_refresh_scheduled = YES;
+-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), vedette_serial_queue(), ^{
+-            NSDictionary *prefs = getPrefs();
+-            invalidate_nice_retry_sync();
+-            vdt_nice_reload(prefs);
+-            vdt_nice_reconcile();
+-            for (NSDictionary *target in vdt_nice_resolve_targets(prefs))
+-                vdt_nice_apply(target);
+-            vdt_nice_publish();
+-            schedule_nice_retry_sync();
+-            nice_refresh_scheduled = NO;
+-        });
+-    });
+-}
+-
+-// A public notification is not removal authority: the runtime requires the
+-// root-owned request's current-boot nonce before pausing and restoring.
+-static void resourceRemovalCallback(CFNotificationCenterRef center, void *observer,
+-                                    CFStringRef name, const void *object, CFDictionaryRef userInfo){
+-    (void)center; (void)observer; (void)name; (void)object; (void)userInfo;
+-    dispatch_async(vedette_serial_queue(), ^{
+-        invalidate_resource_retry_sync();
+-        vdt_resource_reload(VDTResourceReadPreferences());
+-        vdt_resource_restore_all();
+-        vdt_resource_publish();
+-        schedule_resource_retry_sync();
+-    });
++    // Tell the engine that runningboardd (re)started: it rescans processes.
++    notify_post(VDT_FORWARDER_READY_NN);
+ }
+ 
+ static NSString *current_executable_path(pid_t pid){
+@@ -512,39 +140,16 @@ static void vdt_launch_setup_once(void){
+         BOOL isRunningBoard = [executablePath isEqualToString:@"/usr/libexec/runningboardd"];
+ 
+         if (isRunningBoard) {
+-            reloadPrefs();
+-            CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, resourceRemovalCallback, CFSTR(VDT_RESOURCE_RESTORE_NN), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+-            CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, niceRefreshCallback, CFSTR(VDT_NICE_RETRY_NOTIFICATION), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+-            CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, niceRefreshCallback, CFSTR(VDT_NICE_RESTORE_NOTIFICATION), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+-            notify_register_dispatch(NOTIFY_PID_NN,
+-                                     &notify_pid_token,
+-                                     dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0),
+-                                     ^(int token) {
+-                uint64_t reportedPid = 0;
+-                uint32_t stateStatus = notify_get_state(token, &reportedPid);
+-                dispatch_async(vedette_serial_queue(), ^{
+-                    // One fast path plus the trailing scan is enough for a
+-                    // notification burst. Bound public Darwin-name floods
+-                    // to one reconciliation cycle per debounce window.
+-                    if (launch_catch_up_scheduled) return;
+-                    if (stateStatus == NOTIFY_STATUS_OK && reportedPid > 0 && reportedPid <= INT_MAX) {
+-                        handle_reported_pid_sync((pid_t)reportedPid);
+-                    } else {
+-                        schedule_launch_catch_up_sync();
+-                    }
+-                });
+-            });
+-            CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, prefsChangedCallback, (CFStringRef)PREFS_CHANGED_NN, NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+-            CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, restoreAllMonitorsCallback, (CFStringRef)RESTORE_ALL_MONITORS_NN, NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
++            install_runningboard_forwarder();
+             return;
+         }
+-
+-        // Every other injected process self-reports. runningboardd owns the
+-        // trusted prefs snapshot and decides whether this PID is configured.
++        // The engine itself and Settings never report.
++        if ([executablePath.lastPathComponent isEqualToString:@"vedetted"]) return;
+         if ([[NSBundle mainBundle].bundleIdentifier isEqualToString:@"com.apple.Preferences"]) {
+             return;
+         }
+-        HBLogDebug(@"Notify new pid: %d", pid);
++        // Every other injected process self-reports. vedetted owns the
++        // trusted prefs snapshot and decides whether this PID is configured.
+         notify_new_pid(NOTIFY_PID_NN, (uint64_t)pid);
+     }
+ }
+diff --git a/ci/run_host_tests.sh b/ci/run_host_tests.sh
+index c9d69e6..5654786 100644
+--- a/ci/run_host_tests.sh
++++ b/ci/run_host_tests.sh
+@@ -40,3 +40,6 @@ python3 -B tests/test_comfort_projection.py
+ python3 -B tests/test_resource_writeback_contracts.py
+ sudo python3 -B tests/test_resource_runtime_native.py --require-native
+ sudo python3 -B tests/test_receipt_boot_native.py --require-native
++# 1.2.0 engine daemon: outermost delta layer + engine/forwarder/packaging contracts.
++python3 -B tests/test_vedetted_delta.py
++python3 -B tests/test_vedetted_engine.py
+diff --git a/ci/stage_release.py b/ci/stage_release.py
+index 9e1733d..aadfdde 100644
+--- a/ci/stage_release.py
++++ b/ci/stage_release.py
+@@ -13,10 +13,14 @@ def stage_release(stage,scheme):
+     stage=Path(stage).resolve()
+     if stage==Path('/') or not (stage/'usr/libexec/vedette-nicectl').is_file():
+         raise ValueError('unexpected staging directory or missing control tool')
++    if not (stage/'usr/libexec/vedetted').is_file():
++        raise ValueError('missing engine daemon')
++    job=stage/'Library/LaunchDaemons/com.doimty.vedetted.plist'
++    if not job.is_file() or job.is_symlink(): raise ValueError('missing/unsafe engine launch job')
+     control=stage/'DEBIAN/control'
+     if not control.is_file() or control.is_symlink(): raise ValueError('missing/unsafe staged control')
+     text=control.read_text();fields=dict(line.split(':',1) for line in text.splitlines() if ':' in line)
+-    if fields.get('Package','').strip()!='com.doimty.vedette' or fields.get('Version','').strip()!='1.1.15-1':
++    if fields.get('Package','').strip()!='com.doimty.vedette' or fields.get('Version','').strip()!='1.2.0':
+         raise ValueError('wrong staged package/version')
+     if fields.get('Architecture','').strip()!=ARCH[scheme]: raise ValueError('staged scheme/architecture mismatch')
+     old='Depends: firmware (>= 15.0), roothide, preferenceloader, mobilesubstrate (>= 0.9.5000), com.opa334.altlist'
+@@ -29,6 +33,12 @@ def stage_release(stage,scheme):
+             shutil.copyfile(ROOT/'layout-rootless/DEBIAN'/name,target)
+             os.chmod(target,0o755)
+         control.write_text(text)
++        # RootHide's launchctl resolves the jbroot-relative program path;
++        # rootless launchd needs the fixed /var/jb path spelled out.
++        program='<string>/usr/libexec/vedetted</string>'
++        body=job.read_text()
++        if body.count(program)!=1: raise ValueError('unexpected engine launch job')
++        job.write_text(body.replace(program,'<string>/var/jb/usr/libexec/vedetted</string>',1))
+     print('Staged '+scheme+' metadata; original recovery gates remain required.')
+ 
+ if __name__=='__main__':
+diff --git a/control b/control
+index cbd1b4c..028ed56 100644
+--- a/control
++++ b/control
+@@ -1,6 +1,6 @@
+ Package: com.doimty.vedette
+ Name: Vedette
+-Version: 1.1.15-1
++Version: 1.2.0
+ Architecture: iphoneos-arm
+ Description: 按应用与守护进程独立管理 CPU 限制和 nice 调度优先级，支持内存上限及回收优先级规则
+ Conflicts: com.udevs.vedette
+diff --git a/layout-rootless/DEBIAN/postinst b/layout-rootless/DEBIAN/postinst
+index 9a9b743..0085936 100755
+--- a/layout-rootless/DEBIAN/postinst
++++ b/layout-rootless/DEBIAN/postinst
+@@ -27,6 +27,29 @@ else
+     "$ctl" resume || echo "Vedette: nice resume failed (errno=$?); continuing package configuration." >&2
+ fi
+ 
++# 1.2.0: the policy engine runs in the root launch daemon vedetted. Loading is
++# advisory for dpkg (never leave the package half-configured), but a failure
++# is reported loudly: without the daemon no rule is applied.
++engine_job() {
++    echo /var/jb/Library/LaunchDaemons/com.doimty.vedetted.plist
++}
++load_engine() {
++    job="$(engine_job)"
++    if [ -z "$job" ] || [ ! -f "$job" ]; then
++        echo 'Vedette: engine launch job missing; rules will not be applied.' >&2
++        return 0
++    fi
++    launchctl unload "$job" >/dev/null 2>&1 || true
++    launchctl load -w "$job" || launchctl bootstrap system "$job" || true
++    if launchctl list com.doimty.vedetted >/dev/null 2>&1; then
++        echo 'Vedette: engine daemon com.doimty.vedetted loaded.'
++    else
++        echo 'Vedette: engine daemon com.doimty.vedetted did not load; reboot userspace or run launchctl load manually.' >&2
++    fi
++}
++# Stop any pre-1.2.0 engine inside runningboardd and load the new forwarder
++# BEFORE the daemon starts, so two engines never write the journals at once.
+ echo "Killing runningboardd..."
+ killall -9 runningboardd || true
++load_engine
+ exit 0
+diff --git a/layout-rootless/DEBIAN/prerm b/layout-rootless/DEBIAN/prerm
+index e698c15..d615b48 100755
+--- a/layout-rootless/DEBIAN/prerm
++++ b/layout-rootless/DEBIAN/prerm
+@@ -2,6 +2,18 @@
+ set -u
+ # Best effort: a reboot or process exit restores kernel nice automatically.
+ # Never delete the journal here; diagnostics remain available after removal.
++# 1.2.0: the engine daemon must still be running while restoration is
++# requested below; it is unloaded afterwards (and before an upgrade).
++engine_job() {
++    echo /var/jb/Library/LaunchDaemons/com.doimty.vedetted.plist
++}
++unload_engine() {
++    job="$(engine_job)"
++    # Without the job file there is nothing of ours to unload.
++    if [ -n "$job" ] && [ -f "$job" ]; then
++        launchctl unload "$job" >/dev/null 2>&1 || launchctl bootout system/com.doimty.vedetted >/dev/null 2>&1 || true
++    fi
++}
+ continue_after_nice_failure() {
+     echo "Vedette: nice restoration/control failed (errno=$1); continuing package removal." >&2
+ }
+@@ -14,6 +26,10 @@ case "${1:-}" in
+             "$ctl" resource-restore-for-removal || echo "Vedette: resource restoration failed (errno=$?); records retained until process exit/reboot or reinstall." >&2
+             "$ctl" restore-for-removal || continue_after_nice_failure "$?"
+         fi
++        unload_engine
++        ;;
++    upgrade)
++        unload_engine
+         ;;
+ esac
+ exit 0
+diff --git a/layout/DEBIAN/postinst b/layout/DEBIAN/postinst
+index 43d8c84..866e09e 100755
+--- a/layout/DEBIAN/postinst
++++ b/layout/DEBIAN/postinst
+@@ -33,7 +33,34 @@ else
+     echo 'Vedette: cannot resolve nice control path; continuing package configuration.' >&2
+ fi
+ 
++# 1.2.0: the policy engine runs in the root launch daemon vedetted. Loading is
++# advisory for dpkg (never leave the package half-configured), but a failure
++# is reported loudly: without the daemon no rule is applied.
++engine_job() {
++    if [ -f /Library/LaunchDaemons/com.doimty.vedetted.plist ] && [ -x /usr/libexec/vedetted ]; then
++        echo /Library/LaunchDaemons/com.doimty.vedetted.plist
++    elif command -v jbroot >/dev/null 2>&1; then
++        echo "$(jbroot)/Library/LaunchDaemons/com.doimty.vedetted.plist"
++    fi
++}
++load_engine() {
++    job="$(engine_job)"
++    if [ -z "$job" ] || [ ! -f "$job" ]; then
++        echo 'Vedette: engine launch job missing; rules will not be applied.' >&2
++        return 0
++    fi
++    launchctl unload "$job" >/dev/null 2>&1 || true
++    launchctl load -w "$job" || launchctl bootstrap system "$job" || true
++    if launchctl list com.doimty.vedetted >/dev/null 2>&1; then
++        echo 'Vedette: engine daemon com.doimty.vedetted loaded.'
++    else
++        echo 'Vedette: engine daemon com.doimty.vedetted did not load; reboot userspace or run launchctl load manually.' >&2
++    fi
++}
++# Stop any pre-1.2.0 engine inside runningboardd and load the new forwarder
++# BEFORE the daemon starts, so two engines never write the journals at once.
+ echo "Killing runningboardd..."
+ killall -9 runningboardd || true
++load_engine
+ 
+ exit 0
+diff --git a/layout/DEBIAN/prerm b/layout/DEBIAN/prerm
+index 0f45af8..0dcead9 100755
+--- a/layout/DEBIAN/prerm
++++ b/layout/DEBIAN/prerm
+@@ -2,6 +2,22 @@
+ set -u
+ # Best effort: a reboot or process exit restores kernel nice automatically.
+ # Never delete the journal here; diagnostics remain available after removal.
++# 1.2.0: the engine daemon must still be running while restoration is
++# requested below; it is unloaded afterwards (and before an upgrade).
++engine_job() {
++    if [ -f /Library/LaunchDaemons/com.doimty.vedetted.plist ] && [ -x /usr/libexec/vedetted ]; then
++        echo /Library/LaunchDaemons/com.doimty.vedetted.plist
++    elif command -v jbroot >/dev/null 2>&1; then
++        echo "$(jbroot)/Library/LaunchDaemons/com.doimty.vedetted.plist"
++    fi
++}
++unload_engine() {
++    job="$(engine_job)"
++    # Without the job file there is nothing of ours to unload.
++    if [ -n "$job" ] && [ -f "$job" ]; then
++        launchctl unload "$job" >/dev/null 2>&1 || launchctl bootout system/com.doimty.vedetted >/dev/null 2>&1 || true
++    fi
++}
+ continue_after_nice_failure() {
+     echo "Vedette: nice restoration/control failed (errno=$1); continuing package removal." >&2
+ }
+@@ -18,6 +34,10 @@ case "${1:-}" in
+                 "$ctl" restore-for-removal || continue_after_nice_failure "$?"
+             fi
+         fi
++        unload_engine
++        ;;
++    upgrade)
++        unload_engine
+         ;;
+ esac
+ exit 0
+diff --git a/vedetteprefs/Resources/en.lproj/Localizable.strings b/vedetteprefs/Resources/en.lproj/Localizable.strings
+index 16ade29..edbfd03 100644
+--- a/vedetteprefs/Resources/en.lproj/Localizable.strings
++++ b/vedetteprefs/Resources/en.lproj/Localizable.strings
+@@ -44,6 +44,8 @@
+ "OK" = "OK";
+ "Ok" = "Ok";
+ "Only individually enabled rules are applied. Turning this off keeps your saved rules." = "Only individually enabled rules are applied. Turning this off keeps your saved rules.";
++"Engine: running" = "Engine: running";
++"Engine: not responding (vedetted)" = "Engine: not responding (vedetted)";
+ "Other" = "Other";
+ "Parameters" = "Parameters";
+ "Percentage" = "Percentage";
+diff --git a/vedetteprefs/Resources/zh-Hans.lproj/Localizable.strings b/vedetteprefs/Resources/zh-Hans.lproj/Localizable.strings
+index 58e8765..cc7b9da 100644
+--- a/vedetteprefs/Resources/zh-Hans.lproj/Localizable.strings
++++ b/vedetteprefs/Resources/zh-Hans.lproj/Localizable.strings
+@@ -44,6 +44,8 @@
+ "OK" = "好";
+ "Ok" = "好";
+ "Only individually enabled rules are applied. Turning this off keeps your saved rules." = "仅应用单独启用的规则。关闭总开关不会删除已保存的配置。";
++"Engine: running" = "引擎：运行中";
++"Engine: not responding (vedetted)" = "引擎：无响应（vedetted）";
+ "Other" = "其他";
+ "Parameters" = "参数";
+ "Percentage" = "百分比";
+diff --git a/vedetteprefs/VDTRootListController.m b/vedetteprefs/VDTRootListController.m
+index de3391c..ba883b3 100644
+--- a/vedetteprefs/VDTRootListController.m
++++ b/vedetteprefs/VDTRootListController.m
+@@ -11,6 +11,9 @@
+ #import "VDTAboutListController.h"
+ #import "VDTExtensionListController.h"
+ #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
++#import "../VDTEngine.h"
++#include <notify.h>
++#include <time.h>
+ 
+ // Exported backups larger than this are rejected rather than parsed.
+ #define VDT_RULES_IMPORT_LIMIT (4 * 1024 * 1024)
+@@ -48,6 +51,19 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
+     return recognized;
+ }
+ 
++// One-line engine liveness from vedetted's heartbeat (notify state = UNIX time
++// of its last drift tick). Read when the page is built; never polled.
++static NSString *VDTEngineStatusLine(Class owner) {
++    int token = NOTIFY_TOKEN_INVALID; uint64_t beat = 0;
++    if (notify_register_check(VDT_ENGINE_HEARTBEAT_NN, &token) == NOTIFY_STATUS_OK) {
++        if (notify_get_state(token, &beat) != NOTIFY_STATUS_OK) beat = 0;
++        notify_cancel(token);
++    }
++    uint64_t now = (uint64_t)time(NULL);
++    BOOL alive = beat > 0 && now + 5 >= beat && now - beat <= VDT_ENGINE_HEARTBEAT_STALE_SECONDS;
++    return VDTLoc(owner, alive ? @"Engine: running" : @"Engine: not responding (vedetted)");
++}
++
+ // Same predicate the export action uses: an empty or missing file has nothing to export.
+ static BOOL VDTHasSavedRules(void) {
+     id rules = [NSDictionary dictionaryWithContentsOfFile:PREFS_PATH];
+@@ -77,7 +93,9 @@ static BOOL VDTHasSavedRules(void) {
+ 
+         //Tweak
+         PSSpecifier *tweakEnabledGroupSpec = [PSSpecifier preferenceSpecifierNamed:@"" target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
+-        [tweakEnabledGroupSpec setProperty:VDTLoc(self.class, @"Only individually enabled rules are applied. Turning this off keeps your saved rules.") forKey:@"footerText"];
++        [tweakEnabledGroupSpec setProperty:[NSString stringWithFormat:@"%@\n%@",
++            VDTLoc(self.class, @"Only individually enabled rules are applied. Turning this off keeps your saved rules."),
++            VDTEngineStatusLine(self.class)] forKey:@"footerText"];
+         [rootSpecifiers addObject:tweakEnabledGroupSpec];
+ 
+         PSSpecifier *tweakEnabledSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Enable Vedette") target:self set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:) detail:nil cell:PSSwitchCell edit:nil];

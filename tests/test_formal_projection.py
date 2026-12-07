@@ -8,6 +8,7 @@ from formal_delta import (ROOT, FORMAL_BASE, FORMAL_VERSION, FORMAL_PATHS,
                           formal_baseline, formal_regions, without_formal_rules)
 from comfort_delta import COMFORT_PATHS, without_comfort_rules
 from extension_projection import assert_release_freeze, projected_bytes, baseline_bytes
+from vedetted_delta import pre_vedetted_bytes, pre_vedetted_text  # 1.2.0 outer layer: historical contracts read 1.1.15 bytes
 
 
 class FormalProjection(unittest.TestCase):
@@ -22,7 +23,7 @@ class FormalProjection(unittest.TestCase):
     def test_literal_projection_all_layers(self):
         for path in formal_regions():
             with self.subTest(path=path):
-                actual = (ROOT / path).read_bytes()
+                actual = pre_vedetted_bytes(path)
                 self.assertEqual(without_formal_rules(path, actual), formal_baseline(path))
                 exists_in_release = subprocess.run(
                     ['git', 'cat-file', '-e', '788f43bcb17a2c3890ed8bdeea3f1a97660e13c7:' + path],
@@ -32,14 +33,14 @@ class FormalProjection(unittest.TestCase):
 
     def test_unknown_bytes_rejected_for_every_reviewed_path(self):
         for path in formal_regions():
-            actual = (ROOT / path).read_bytes()
+            actual = pre_vedetted_bytes(path)
             with self.subTest(path=path):
                 with self.assertRaises(AssertionError):
                     without_formal_rules(path, actual + b'\nunknown-unauthorized-change\n')
 
     def test_changed_reviewed_regions_rejected(self):
         for path, hunks in formal_regions().items():
-            actual = without_backup(path, (ROOT / path).read_text())
+            actual = without_backup(path, pre_vedetted_text(path))
             # Comfort is a reviewed, exact inverse layer; apply it first so the
             # ORIGINAL formal region assertions still see the fixed 2a3108c text.
             if path in COMFORT_PATHS:
@@ -56,7 +57,7 @@ class FormalProjection(unittest.TestCase):
                      'nicectl/Entitlements.plist', 'layout/DEBIAN/prerm',
                      'layout-rootless/DEBIAN/prerm', 'Makefile'):
             if (ROOT / path).exists():
-                actual = (ROOT / path).read_bytes()
+                actual = pre_vedetted_bytes(path)
                 if path in ('nicectl/main.mm', 'layout/DEBIAN/prerm', 'layout-rootless/DEBIAN/prerm'):
                     # Only the literal resource command/handshake additions may
                     # project away; all original nice behavior stays exact.
@@ -65,7 +66,7 @@ class FormalProjection(unittest.TestCase):
                     subprocess.check_output(['git', 'show', FORMAL_BASE + ':' + path], cwd=ROOT), path)
 
     def test_whitespace_exception_cannot_expand(self):
-        actual = (ROOT / '.gitattributes').read_text()
+        actual = pre_vedetted_text('.gitattributes')
         self.assertIn('tests/fixtures/formal-1113-inverse.patch whitespace=-blank-at-eol', actual)
         for altered in ('*.m', '*.mm', 'tests/*', '*'):
             changed = actual.replace('tests/fixtures/formal-1113-inverse.patch', altered, 1)

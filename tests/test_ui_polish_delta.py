@@ -7,6 +7,7 @@ import unittest
 import hashlib
 
 from ui_polish_delta import BASE, FIXTURE, ICON_PATHS, ICON_SHA256, PATHS, baseline, reviewed_regions, without_ui_polish
+from vedetted_delta import pre_vedetted_bytes, pre_vedetted_text  # 1.2.0 outer layer: historical contracts read 1.1.15 bytes
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -20,7 +21,7 @@ class UIPolishDelta(unittest.TestCase):
 
     def test_current_sources_invert_to_fixed_base(self):
         for path in sorted(PATHS):
-            actual = (ROOT / path).read_bytes()
+            actual = pre_vedetted_bytes(path)
             with self.subTest(path=path):
                 self.assertEqual(without_ui_polish(path, actual), baseline(path))
                 self.assertEqual(without_ui_polish(path, actual.decode('utf-8')), baseline(path).decode('utf-8'))
@@ -34,13 +35,13 @@ class UIPolishDelta(unittest.TestCase):
 
     def test_unknown_bytes_rejected(self):
         for path in sorted(PATHS):
-            actual = (ROOT / path).read_bytes()
+            actual = pre_vedetted_bytes(path)
             with self.subTest(path=path):
                 with self.assertRaises(AssertionError):
                     without_ui_polish(path, actual + b'\nunreviewed-ui-polish-edit\n')
 
     def test_fixture_is_a_forward_diff(self):
-        fixture = (ROOT / FIXTURE).read_bytes()
+        fixture = pre_vedetted_bytes(FIXTURE)
         # git diff sorts paths, so the version-pinned files come first.
         self.assertTrue(fixture.startswith(b'diff --git a/.github/workflows/roothide-build.yml '))
         self.assertIn(b'diff --git a/vedetteprefs/', fixture)
@@ -48,14 +49,14 @@ class UIPolishDelta(unittest.TestCase):
             with self.subTest(path=path):
                 # Forward direction: every reviewed new region is in the live source.
                 for _, new in current:
-                    self.assertEqual((ROOT / path).read_bytes().count(new), 1)
+                    self.assertEqual(pre_vedetted_bytes(path).count(new), 1)
 
     def test_new_icon_bytes_pinned_and_invert_to_base(self):
         changed = subprocess.check_output(['git', 'diff', '--name-only', BASE, '--', 'vedetteprefs/Resources/'],
                                           cwd=ROOT, text=True).split()
         self.assertEqual({p for p in changed if p.endswith('.png')}, ICON_PATHS)
         for path in sorted(ICON_PATHS):
-            actual = (ROOT / path).read_bytes()
+            actual = pre_vedetted_bytes(path)
             base = baseline(path)
             with self.subTest(path=path):
                 self.assertTrue(actual.startswith(b'\x89PNG\r\n\x1a\n'))

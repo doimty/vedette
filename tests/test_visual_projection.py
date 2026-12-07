@@ -16,6 +16,7 @@ import visual_delta
 from visual_delta import (ROOT, VISUAL_BASE, VISUAL_PATHS, VISUAL_WHITESPACE_ADDITION,
                           parse_visual_regions, visual_baseline, visual_regions, without_visual_rules)
 from verify_release_layout import VERSION as VERIFIED_VERSION
+from vedetted_delta import pre_vedetted_bytes, pre_vedetted_text  # 1.2.0 outer layer: historical contracts read 1.1.15 bytes
 
 EXPECTED_PATHS = frozenset({
     'vedetteprefs/VDTCheckDetailsController.m', 'vedetteprefs/VDTCheckFieldCell.m',
@@ -40,7 +41,18 @@ def fixture(body=b' anchor\n-old\n+new\n', header=b'@@ -1,2 +1,2 @@\n', path=SYN
 
 class VisualProjection(unittest.TestCase):
     def test_candidate_version_is_consistent_across_package_gates(self):
-        self.assertEqual(VERIFIED_VERSION, '1.1.15-1')
+        # 1.2.0 candidate: every live package gate pins the same version.
+        self.assertEqual(VERIFIED_VERSION, '1.2.0')
+        current = {
+            'control': b'Version: 1.2.0\n',
+            '.github/workflows/roothide-build.yml': b'      PACKAGE_VERSION: 1.2.0\n',
+            '.github/workflows/package-only.yml': b'      PACKAGE_VERSION: 1.2.0\n',
+            'ci/stage_release.py': b"fields.get('Version','').strip()!='1.2.0'",
+        }
+        for path, expected in current.items():
+            with self.subTest(path=path):
+                self.assertEqual((ROOT / path).read_bytes().count(expected), 1)
+        # The 1.1.15-1 pins stay exactly where the older layers expect them.
         fields = {
             'control': b'Version: 1.1.15-1\n',
             '.github/workflows/roothide-build.yml': b'      PACKAGE_VERSION: 1.1.15-1\n',
@@ -48,7 +60,7 @@ class VisualProjection(unittest.TestCase):
         }
         for path, expected in fields.items():
             with self.subTest(path=path):
-                self.assertEqual((ROOT / path).read_bytes().count(expected), 1)
+                self.assertEqual(pre_vedetted_bytes(path).count(expected), 1)
 
     def test_fixed_base_and_narrow_existing_scope(self):
         self.assertEqual(VISUAL_BASE, '7cef39b6058f699e2c5bd7f17a1562f37a6aeb4c')
@@ -57,7 +69,7 @@ class VisualProjection(unittest.TestCase):
         self.assertEqual(len(VISUAL_PATHS), 13)
         regions = visual_regions()
         self.assertLessEqual(set(regions), EXPECTED_PATHS)
-        changed = {path for path in VISUAL_PATHS if (ROOT / path).read_bytes() != visual_baseline(path)}
+        changed = {path for path in VISUAL_PATHS if pre_vedetted_bytes(path) != visual_baseline(path)}
         self.assertEqual(set(regions), changed)
         for path in VISUAL_PATHS:
             with self.subTest(path=path):
@@ -69,7 +81,7 @@ class VisualProjection(unittest.TestCase):
 
     def test_all_current_files_restore_complete_fixed_bytes_and_preserve_types(self):
         for path in sorted(VISUAL_PATHS):
-            actual = (ROOT / path).read_bytes()
+            actual = pre_vedetted_bytes(path)
             base = visual_baseline(path)
             with self.subTest(path=path):
                 self.assertEqual(without_visual_rules(path, actual), base)
@@ -83,7 +95,7 @@ class VisualProjection(unittest.TestCase):
         for path in sorted(VISUAL_PATHS):
             # Newer reviewed layers sit above this one; strip them first so the
             # visual regions are compared in the shape this layer produced.
-            actual = without_launch_symbols(path, (ROOT / path).read_bytes())
+            actual = without_launch_symbols(path, pre_vedetted_bytes(path))
             with self.subTest(path=path, mutation='extra-bytes'):
                 with self.assertRaises(AssertionError):
                     without_visual_rules(path, actual + b'\nunknown-visual-bytes\n')
@@ -110,7 +122,7 @@ class VisualProjection(unittest.TestCase):
         self.assertEqual(FORMAL_BASE, '1dfce93bd54b83292b1547d6a608a180fb4cd8b4')
         self.assertEqual(FORMAL_VERSION, '1.1.14-4')
         for path in sorted(VISUAL_PATHS & COMFORT_PATHS):
-            current = (ROOT / path).read_bytes()
+            current = pre_vedetted_bytes(path)
             visual_base = visual_baseline(path)
             comfort_base = comfort_baseline(path)
             with self.subTest(path=path):
@@ -127,13 +139,13 @@ class VisualProjection(unittest.TestCase):
         self.assertNotIn(FIELD_CELL, FORMAL_PATHS)
         prior = subprocess.check_output(['git', 'show', COMFORT_BASE + ':' + FIELD_CELL], cwd=ROOT)
         self.assertEqual(prior, visual_baseline(FIELD_CELL))
-        self.assertEqual(without_formal_rules(FIELD_CELL, (ROOT / FIELD_CELL).read_bytes()), prior)
+        self.assertEqual(without_formal_rules(FIELD_CELL, pre_vedetted_bytes(FIELD_CELL)), prior)
         self.assertEqual(without_formal_rules(FIELD_CELL, prior), prior)
-        self.assertEqual(released_bytes(FIELD_CELL, (ROOT / FIELD_CELL).read_bytes()), prior)
+        self.assertEqual(released_bytes(FIELD_CELL, pre_vedetted_bytes(FIELD_CELL)), prior)
         with self.assertRaises(AssertionError):
             without_formal_rules(FIELD_CELL, prior + b'\nunknown-field-change\n')
         with self.assertRaises(AssertionError):
-            released_bytes(FIELD_CELL, (ROOT / FIELD_CELL).read_bytes() + b'\nunknown-field-change\n')
+            released_bytes(FIELD_CELL, pre_vedetted_bytes(FIELD_CELL) + b'\nunknown-field-change\n')
         missing = subprocess.run(['git', 'cat-file', '-e', FORMAL_BASE + ':' + FIELD_CELL],
                                  cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.assertNotEqual(missing.returncode, 0)
@@ -141,7 +153,7 @@ class VisualProjection(unittest.TestCase):
     def test_whitespace_exception_is_exactly_one_fixture_line(self):
         path = '.gitattributes'
         base = visual_baseline(path)
-        actual = (ROOT / path).read_bytes()
+        actual = pre_vedetted_bytes(path)
         self.assertEqual(actual, base + VISUAL_WHITESPACE_ADDITION)
         self.assertEqual(without_visual_rules(path, actual), base)
         for expanded in (b'*', b'*.m', b'*.mm', b'tests/*', b'tests/fixtures/*'):
@@ -157,7 +169,7 @@ class VisualProjection(unittest.TestCase):
                      'tests/fixtures/appex-ui21-inverse.patch'):
             with self.subTest(path=name):
                 expected = subprocess.check_output(['git', 'show', VISUAL_BASE + ':' + name], cwd=ROOT)
-                self.assertEqual((ROOT / name).read_bytes(), expected)
+                self.assertEqual(pre_vedetted_bytes(name), expected)
 
     def test_cpu_nice_storage_and_configuration_freezes_remain_effective(self):
         for path in ('VDTCPUState.c', 'VDTProcessIdentity.c', 'VDTNicePolicy.c',
@@ -173,7 +185,7 @@ class VisualProjection(unittest.TestCase):
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
                     self.assertFalse(exists_at_visual_base, 'fixed-base core file missing: ' + path)
                     continue
-                actual = (ROOT / path).read_bytes()
+                actual = pre_vedetted_bytes(path)
                 exists = subprocess.run(['git', 'cat-file', '-e', RELEASE_BASE + ':' + path], cwd=ROOT,
                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
                 if exists:

@@ -165,7 +165,7 @@ static void savePrefs(NSDictionary *p) { REQUIRE([p writeToFile:PREFS_PATH atomi
 int main(void) {
  @autoreleasepool {
     if (geteuid()!=0) { fputs("native tests require explicitly authorized root-owned temporary fixtures\n",stderr); return 77; }
-    (void)&VDTFixtureCtor; // compiled production ctor; not injected/executed
+    (void)&VDTEngineStart; // compiled production engine entry; not started
     char root[] = "/tmp/vdt-extension-nice.XXXXXX";
     REQUIRE(mkdtemp(root)!=NULL); testRoot=@(root);
     NSFileManager *fm=NSFileManager.defaultManager;

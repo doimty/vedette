@@ -13,7 +13,9 @@ import sys
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MANAGER = (REPO_ROOT / "VDTProcessManager.mm").read_text()
-TWEAK = (REPO_ROOT / "Vedette.xm").read_text()
+# 1.2.0: the engine moved from Vedette.xm (runningboardd) into VDTEngine.mm
+# (vedetted); Vedette.xm keeps the self-report forwarder. Check both.
+TWEAK = (REPO_ROOT / "VDTEngine.mm").read_text() + "\n" + (REPO_ROOT / "Vedette.xm").read_text()
 HEADER = (REPO_ROOT / "VDTProcessManager.h").read_text()
 SHARED = (REPO_ROOT / "VDTShared.mm").read_text()
 POLICY = (REPO_ROOT / "VDTPolicyTransition.c").read_text()
