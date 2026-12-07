@@ -27,6 +27,9 @@ static int resourceScanError;
 static NSNumber *resourceLastCheckAttempt;
 static int resourceStoreError, resourceControlError;
 static int32_t resourceDarwin;
+// Counters let a periodic verification publish only when something happened.
+static NSUInteger resourceExecutions, resourceDriftCorrections;
+static NSData *resourceLastPersisted;
 static int32_t resourceDarwinMajor(void);
 static double resourceNow(void) { return NSProcessInfo.processInfo.systemUptime; }
 static BOOL resourceInteger(id value, long long low, long long high) {
@@ -101,9 +104,13 @@ static BOOL resourcePersist(void) {
     NSData *data = [NSPropertyListSerialization dataWithPropertyList:@{@"version": @1, @"boot": resourceBoot,
         @"darwinMajor": @(resourceDarwin), @"records": resourceRecords ?: @{}} format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
     if (!data || data.length > VDT_NICE_STORE_LIMIT) { resourceStoreError = EFBIG; return NO; }
+    // A periodic verification that matched every value must not rewrite an
+    // identical journal each tick. Only this engine writes the journal.
+    if (!resourceStoreError && resourceLastPersisted && [data isEqual:resourceLastPersisted]) return YES;
     VDTNiceStore store;
     int error = VDTNiceStoreOpen(VDTResourceStateDirectory().fileSystemRepresentation, 1, &store);
     if (!error) { error = VDTNiceStoreWrite(&store, VDT_NICE_JOURNAL, data.bytes, data.length); VDTNiceStoreClose(&store); }
+    resourceLastPersisted = error ? nil : data;
     resourceStoreError = error; return !error;
 }
 static NSDictionary *resourceRead(const char *name, int *error) {
@@ -120,6 +127,7 @@ static NSDictionary *resourceRead(const char *name, int *error) {
 static void resourceLoad(void) {
     if (resourceLoaded) { if (resourceStoreError) resourcePersist(); return; }
     resourceBoot = VDTNiceBootToken(); resourceDarwin = resourceDarwinMajor();
+    resourceLastPersisted = nil; // a fresh load always rewrites what it decides
     resourceRecords = [NSMutableDictionary dictionary];
     if (!resourceBoot || !VDTPolicyDarwinMajorIsKnown(resourceDarwin)) { resourceStoreError = ENOTSUP; return; }
     int error = 0; NSDictionary *journal = resourceRead(VDT_NICE_JOURNAL, &error);
@@ -127,8 +135,10 @@ static void resourceLoad(void) {
     if (error || ![journal[@"version"] isEqual:@1] || !resourceText(journal[@"boot"], 80)) {
         resourceStoreError = error ?: EINVAL; return;
     }
-    // Lifetime tokens from another boot cannot authorize restoration.
-    if (![journal[@"boot"] isEqual:resourceBoot]) { resourceLoaded = resourcePersist(); return; }
+    // Lifetime tokens from another boot cannot authorize restoration. A journal
+    // a pre-1.2.0 build wrote during THIS boot (kern.boottime) migrates once.
+    BOOL migrateLegacy = VDTNiceBootTokenIsLegacyCurrent(journal[@"boot"]);
+    if (![journal[@"boot"] isEqual:resourceBoot] && !migrateLegacy) { resourceLoaded = resourcePersist(); return; }
     id savedMajor = journal[@"darwinMajor"];
     if (!resourceInteger(savedMajor, 21, INT32_MAX) || [savedMajor intValue] != resourceDarwin) {
         resourceStoreError = EINVAL; return;
@@ -144,6 +154,7 @@ static void resourceLoad(void) {
         checked[key] = [raw mutableCopy];
     }
     resourceRecords = checked; resourceLoaded = YES; resourceStoreError = 0;
+    if (migrateLegacy) resourcePersist();
 }
 // Only an observed different start token or ESRCH proves an old lifetime gone.
 // An unavailable path/permission read must retain pending restoration evidence.
@@ -308,12 +319,19 @@ static void resourceSuspendUnobservedDue(NSString *instance, VDTResourceRestoreS
         [resourceDue removeObjectForKey:key];
     }
 }
-static void resourceRetry(NSString *key, int error) {
-    NSUInteger count = [resourceAttempts[key] unsignedIntegerValue];
-    if (count < 3 && error != EPERM && error != EACCES && error != ENOTSUP && error != EINVAL)
-        resourceDue[key] = @(resourceNow() + (count == 1 ? 0.5 : 2.0));
-    else [resourceDue removeObjectForKey:key];
+// Exponential backoff (0.5s doubling, capped at 60s) with no permanent give-up:
+// a side keeps retrying until its instance exits or the configuration reloads.
+static double resourceBackoffDelay(NSUInteger count) {
+    double delay = 0.5;
+    for (NSUInteger step = 1; step < count && delay < 60.0; ++step) delay *= 2;
+    return MIN(delay, 60.0);
 }
+static void resourceRetry(NSString *key, int error) {
+    (void)error; // permission and transient failures alike back off
+    NSUInteger count = MAX((NSUInteger)1, [resourceAttempts[key] unsignedIntegerValue]);
+    resourceDue[key] = @(resourceNow() + resourceBackoffDelay(count));
+}
+static NSUInteger resourceNextAttemptCount(NSUInteger count) { return MIN(count + 1, (NSUInteger)64); }
 static id resourceObserve(const VDTResourceBackend *backend, VDTResourceSystemContext *context, pid_t pid, BOOL memory) {
     if (memory) {
         VDTMemlimitPair pair = {};
@@ -347,8 +365,9 @@ static BOOL resourceExecuteSide(NSDictionary *target, NSMutableDictionary *recor
     int readError = errno;
     NSNumber *readRecordedAt = resourceReceiptTime();
     if (!current) {
-        if (count < 3) resourceAttempts[attemptKey] = @(count + 1);
+        resourceAttempts[attemptKey] = @(resourceNextAttemptCount(count));
         resourceRetry(attemptKey, readError ?: EIO);
+        ++resourceExecutions; // a failed read is a new result worth publishing
         detail[name] = @"read-failed";
         detail[[name stringByAppendingString:@"Error"]] = @(readError ?: EIO);
         detail[[name stringByAppendingString:@"ExecutionSkip"]] = @(VDTApplySkipReadbackFailed);
@@ -395,8 +414,15 @@ static BOOL resourceExecuteSide(NSDictionary *target, NSMutableDictionary *recor
         detail[[name stringByAppendingString:@"Evidence"]] = @"matched-without-set";
         [resourceAttempts removeObjectForKey:attemptKey]; return resourcePersist();
     }
-    if (count >= 3) { detail[name] = @"pending"; return NO; }
-    resourceAttempts[attemptKey] = @(count + 1);
+    resourceAttempts[attemptKey] = @(resourceNextAttemptCount(count));
+    // A verified side that moved away from what we wrote (e.g. RunningBoard
+    // re-banding on a foreground/background transition) is drift: re-apply,
+    // keep the first original, and record what was observed.
+    if (!restore && [side[@"phase"] isEqual:@"verified"] && side[@"last"] && ![current isEqual:side[@"last"]]) {
+        detail[[name stringByAppendingString:@"DriftObserved"]] = current;
+        ++resourceDriftCorrections;
+    }
+    ++resourceExecutions;
     // Write-ahead journal: keep the first original across rule changes. If the
     // durable save fails, neither SET may run. Power-loss atomicity is not CAS.
     side[@"phase"] = restore ? @"restore-pending" : @"pending"; side[@"wanted"] = wanted;
@@ -706,6 +732,30 @@ BOOL vdt_resource_restore_all(void) {
     for (NSString *instance in [resourceRecords.allKeys copy])
         vdt_resource_apply(resourceRecords[instance][@"target"], NULL, NULL);
     return resourceLoaded && !resourceStoreError && !resourceControlError && resourceRecords.count == 0;
+}
+NSUInteger vdt_resource_verify_managed(NSArray<NSDictionary *> *targets, BOOL (^apply)(NSDictionary *target)) {
+    // Drift check: only instances with a durable record (values this engine
+    // wrote) are re-read; a side waiting on a backoff deadline is left alone.
+    NSUInteger before = resourceExecutions;
+    for (NSDictionary *target in targets) {
+        NSDictionary *bound = resourceBound(target);
+        if (!bound) continue;
+        NSString *instance = resourceInstance(bound);
+        if (!resourceRecords[instance]) continue;
+        BOOL waiting = NO;
+        NSString *prefix = [instance stringByAppendingString:@":"];
+        for (NSString *key in resourceDue)
+            if ([key hasPrefix:prefix] && [resourceDue[key] doubleValue] > resourceNow()) { waiting = YES; break; }
+        if (waiting) continue;
+        apply(target);
+    }
+    return resourceExecutions - before;
+}
+NSUInteger vdt_resource_drift_corrections(void) { return resourceDriftCorrections; }
+BOOL vdt_resource_manages_pid(pid_t pid) {
+    NSString *prefix = [NSString stringWithFormat:@"%d:", pid];
+    for (NSString *instance in resourceRecords) if ([instance hasPrefix:prefix]) return YES;
+    return NO;
 }
 NSTimeInterval vdt_resource_next_retry_delay(void) {
     double minimum = INFINITY;

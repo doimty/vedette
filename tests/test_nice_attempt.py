@@ -7,10 +7,11 @@ class NiceAttemptTests(unittest.TestCase):
  def test_production_and_mutants(self):
   header=(ROOT/'VDTNiceAttempt.h').read_text()
   changes={
-   'unbounded':('enum { VDTNiceAttemptLimit = 3 };','enum { VDTNiceAttemptLimit = 300 };'),
+   'uncapped':('#define VDT_NICE_BACKOFF_CAP 60.0','#define VDT_NICE_BACKOFF_CAP 6000.0'),
    'ignore_deadline':('now >= state.due','now >= 0'),
-   'retry_conflict':('if (outcome == VDTNiceIdentityUnavailable','if (outcome == VDTNiceConflict || outcome == VDTNiceIdentityUnavailable'),
-   'retry_permission':('return error == EINTR','return error == EPERM || error == EINTR')}
+   'gives_up':('state.pending = VDTNiceFailureIsRetryable(outcome, error);','state.pending = state.count < 3 && VDTNiceFailureIsRetryable(outcome, error);'),
+   'conflict_final':('        case VDTNiceConflict:\n            return true;','            return true;\n        case VDTNiceConflict:'),
+   'no_backoff':('delay *= 2;','delay *= 1;')}
   def no_core(): resource.setrlimit(resource.RLIMIT_CORE,(0,0))
   with tempfile.TemporaryDirectory() as tmp:
    p=Path(tmp);cases={'production':header}

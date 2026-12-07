@@ -150,6 +150,17 @@ static NSString *application_bundle_path_for_executable(NSString *executablePath
     return nil;
 }
 
+// Processes the engine must never touch, whatever a rule says: launchd, the
+// RunningBoard forwarder host, the engine daemon itself and Settings.
+static BOOL vdt_process_is_protected(pid_t pid, NSString *executablePath){
+    if (pid <= 1 || pid == getpid()) return YES;
+    if (!executablePath) return NO;
+    if ([executablePath isEqualToString:@"/usr/libexec/runningboardd"] ||
+        [executablePath isEqualToString:@"/sbin/launchd"]) return YES;
+    if ([executablePath.lastPathComponent isEqualToString:@"vedetted"]) return YES;
+    return [executablePath containsString:@"/Preferences.app/"];
+}
+
 // Full executable path. Empty string when unavailable, never partial data.
 static BOOL executable_path_for_pid(pid_t pid, char *buffer, uint32_t bufferSize){
     return VDTCopyProcessInfoString(pid, buffer, bufferSize, proc_pidpath);
@@ -524,6 +535,7 @@ static NSDictionary *target_for_pid(pid_t pid,
     BOOL hasExecutablePath = executable_path_for_pid(pid, pathBuffer, sizeof(pathBuffer));
     NSString *executablePath = hasExecutablePath ? [NSString stringWithUTF8String:pathBuffer] : nil;
     if (executablePath.length == 0) executablePath = nil;
+    if (vdt_process_is_protected(pid, executablePath)) return nil;
 
     char executableName[PROC_PIDPATHINFO_MAXSIZE];
     BOOL hasExecutableName = hasExecutablePath &&
@@ -830,6 +842,7 @@ static NSDictionary *nice_target_for_pid(pid_t pid, NSDictionary<NSString *, NSD
     char pathBuffer[PROC_PIDPATHINFO_MAXSIZE];
     NSString *path = executable_path_for_pid(pid, pathBuffer, sizeof(pathBuffer)) ?
         [NSString stringWithUTF8String:pathBuffer] : nil;
+    if (vdt_process_is_protected(pid, path)) return nil;
     VDTProcessInstanceToken token = {};
     if (!process_instance_token_for_pid(pid, &token)) return nil;
     NSString *extensionPath = VDTNearestBundlePath(path, @"appex");
@@ -1000,6 +1013,7 @@ BOOL vdt_target_is_current(NSDictionary *rawTarget){
 
 static bool policy_identity_current(pid_t pid, void *context){
     NSDictionary *target = (__bridge NSDictionary *)context;
+    if (vdt_process_is_protected(pid, vdt_nonEmptyString(target[VDTTargetExecutablePathKey]))) return false;
     return target_identity_is_current(target, pid);
 }
 

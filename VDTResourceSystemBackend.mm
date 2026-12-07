@@ -31,7 +31,8 @@ static bool identity(void *opaque, pid_t pid) {
     NSDictionary *target = context ? context->target : nil;
     if (!target || [target[VDTTargetPidKey] intValue] != pid || pid <= 1 || pid == getpid()) { errno = EINVAL; return false; }
     NSString *path = target[VDTTargetExecutablePathKey], *name = target[VDTTargetNameKey];
-    if ([path isEqual:@"/usr/libexec/runningboardd"] || [name isEqual:@"com.apple.Preferences"] ||
+    if ([path isEqual:@"/usr/libexec/runningboardd"] || [path isEqual:@"/sbin/launchd"] ||
+        [[path lastPathComponent] isEqual:@"vedetted"] || [name isEqual:@"com.apple.Preferences"] ||
         [path containsString:@"/Preferences.app/"]) { errno = EPERM; return false; }
     if (!vdt_target_is_current(target)) { errno = ESTALE; return false; }
     return true;

@@ -5,7 +5,8 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-// Confined to the existing runningboardd serial queue. No resident timer/scan.
+// Confined to the engine's serial queue (vedetted). The engine's drift timer
+// calls vdt_resource_verify_managed; the runtime itself owns no timer/scan.
 void vdt_resource_reload(NSDictionary *prefs);
 BOOL vdt_resource_apply(NSDictionary *target, const VDTMemoryRule *memory, const VDTJetsamRule *jetsam);
 // Starts a display-only check batch. Enumeration success is not proof that all
@@ -15,6 +16,12 @@ void vdt_resource_reconcile(NSArray<NSDictionary *> *targets);
 void vdt_resource_publish(void);
 NSTimeInterval vdt_resource_next_retry_delay(void);
 BOOL vdt_resource_restore_all(void);
+// Re-reads only instances with a durable record and calls apply(target) for
+// each one not waiting on a backoff deadline. Returns how many kernel SETs ran.
+NSUInteger vdt_resource_verify_managed(NSArray<NSDictionary *> *targets, BOOL (^apply)(NSDictionary *target));
+NSUInteger vdt_resource_drift_corrections(void);
+// YES when any durable resource record belongs to this PID (any lifetime).
+BOOL vdt_resource_manages_pid(pid_t pid);
 #ifdef __cplusplus
 }
 #endif

@@ -19,7 +19,13 @@ extern "C" {
 BOOL VDTNiceParseValue(id value, int *result);
 NSString *VDTNiceRuleKey(VDTConfigType type, NSString *identifier);
 NSString *VDTNiceStateDirectory(void);
+// Boot identity for journals, removal requests and receipts: the
+// kern.bootsessionuuid string, or the legacy kern.boottime token only when the
+// UUID is unavailable. VDTNiceBootTokenIsLegacyCurrent() recognises a token a
+// pre-1.2.0 build wrote during THIS boot, so its journal migrates exactly once.
 NSString *VDTNiceBootToken(void);
+NSString *VDTNiceLegacyBootToken(void);
+BOOL VDTNiceBootTokenIsLegacyCurrent(id token);
 // Display receipts use the stable boot-session UUID when available. The legacy
 // timeval token remains unchanged for recovery journals and removal handshakes.
 // Old receipts without a session field still require an exact legacy match;

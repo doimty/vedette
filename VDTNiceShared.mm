@@ -43,11 +43,24 @@ NSString *VDTNiceRuleKey(VDTConfigType type, NSString *identifier) {
     return [NSString stringWithFormat:@"%lu:%@", (unsigned long)type, identifier];
 }
 NSString *VDTNiceStateDirectory(void) { return jbroot(@"/var/tmp/com.doimty.vedette.nice"); }
-NSString *VDTNiceBootToken(void) {
+// Pre-1.2.0 journal/receipt/request token. kern.boottime moves when the
+// calendar clock is corrected, so it is only accepted once for migration.
+NSString *VDTNiceLegacyBootToken(void) {
     struct timeval boot = {}; size_t length = sizeof(boot);
     if (sysctlbyname("kern.boottime", &boot, &length, NULL, 0) || length != sizeof(boot) ||
         boot.tv_sec <= 0 || boot.tv_usec < 0 || boot.tv_usec >= 1000000) return nil;
     return [NSString stringWithFormat:@"%lld:%ld", (long long)boot.tv_sec, (long)boot.tv_usec];
+}
+static NSString *niceReceiptBootSession(void);
+NSString *VDTNiceBootToken(void) {
+    // Stable for the whole boot, independent of NTP/manual clock changes.
+    // Systems without the UUID keep the legacy token (exact matching only).
+    return niceReceiptBootSession() ?: VDTNiceLegacyBootToken();
+}
+BOOL VDTNiceBootTokenIsLegacyCurrent(id token) {
+    if (![token isKindOfClass:NSString.class] || [token isEqual:VDTNiceBootToken()]) return NO;
+    NSString *legacy = VDTNiceLegacyBootToken();
+    return legacy && [token isEqual:legacy];
 }
 static NSString *niceReceiptBootSession(void) {
     char value[37] = {}; size_t length = sizeof(value);
@@ -75,7 +88,10 @@ BOOL VDTNiceReceiptBootMatches(NSDictionary *receipt) {
         return [session isKindOfClass:NSString.class] && [session isEqual:niceReceiptBootSession()];
     }
     id legacy = receipt[@"boot"];
-    return [legacy isKindOfClass:NSString.class] && [legacy isEqual:VDTNiceBootToken()];
+    // Receipts without a session field: the current token, or a pre-1.2.0
+    // kern.boottime token from this same boot (exact match only).
+    return [legacy isKindOfClass:NSString.class] &&
+        ([legacy isEqual:VDTNiceBootToken()] || VDTNiceBootTokenIsLegacyCurrent(legacy));
 }
 static NSString *niceSection(VDTConfigType type) {
     switch (type) {

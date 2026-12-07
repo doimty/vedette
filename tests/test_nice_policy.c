@@ -370,7 +370,7 @@ static void test_guard_mismatch_conflicts_without_write(void) {
     assert(fake.writeCalls == 0 && record.hasIntent && record.intentValue == 9);
 }
 
-static void test_external_change_conflicts_for_set_and_restore(void) {
+static void test_external_change_reasserts_set_and_conflicts_restore(void) {
     Fake fake = {.kernelValue = 10};
     VDTNiceOperations ops = operations(&fake);
     VDTNiceRecord record = {
@@ -378,15 +378,31 @@ static void test_external_change_conflicts_for_set_and_restore(void) {
         .ownsValue = true, .ownedValue = 4,
     };
     seed(&fake, &record);
+    // Enabled rule: the external value is drift, re-asserted; the first
+    // original stays the restore baseline and 10 is never adopted.
     VDTNiceResult result = VDTNiceTransition(42, true, 6, &record, &ops);
-    assert(result.outcome == VDTNiceConflict);
-    assert(fake.writeCalls == 0 && fake.saveCalls == 0);
+    assert(result.outcome == VDTNiceApplied);
+    assert(result.drift && result.driftValue == 10);
+    assert(fake.writeCalls == 1 && fake.kernelValue == 6);
+    VDTNiceRecord reasserted = {
+        .captured = true, .originalValue = -1,
+        .ownsValue = true, .ownedValue = 6,
+    };
+    expectRecord(&record, &reasserted);
+    expectRecord(&fake.storedRecord, &reasserted);
 
+    // Same value again: no drift, no write.
+    int writes = fake.writeCalls;
+    result = VDTNiceTransition(42, true, 6, &record, &ops);
+    assert(result.outcome == VDTNiceApplied && !result.drift && fake.writeCalls == writes);
+
+    // Disabled rule: an unknown value is still never overwritten.
+    fake.kernelValue = 12;
     fake.eventCount = 0;
     fake.events[0] = '\0';
     result = VDTNiceTransition(42, false, 0, &record, &ops);
-    assert(result.outcome == VDTNiceConflict);
-    assert(fake.writeCalls == 0 && record.originalValue == -1);
+    assert(result.outcome == VDTNiceConflict && !result.drift);
+    assert(fake.writeCalls == writes && record.originalValue == -1);
 }
 
 static void test_store_failures_at_apply_stages(void) {
@@ -529,7 +545,7 @@ int main(void) {
     test_read_failures_at_each_read_stage();
     test_write_permission_and_verify_failures_keep_intent();
     test_guard_mismatch_conflicts_without_write();
-    test_external_change_conflicts_for_set_and_restore();
+    test_external_change_reasserts_set_and_conflicts_restore();
     test_store_failures_at_apply_stages();
     test_crash_recovery_before_and_after_write();
     test_restore_write_failure_retries_and_removal_failure();

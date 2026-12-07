@@ -100,7 +100,8 @@ static BOOL protectedRule(NSDictionary *rule) {
     NSString *name = rule[@"sourceIdentifier"] ?: rule[@"identifier"];
     NSUInteger type = [rule[@"sourceType"] ?: rule[@"type"] unsignedIntegerValue];
     if (type == VDTConfigTypeApp) return [name isEqual:@"com.apple.Preferences"];
-    if (type == VDTConfigTypeDaemon) return [name isEqual:@"launchd"] || [name isEqual:@"runningboardd"];
+    if (type == VDTConfigTypeDaemon) return [name isEqual:@"launchd"] || [name isEqual:@"runningboardd"] ||
+        [name isEqual:@"vedetted"];
     return NO;
 }
 static NSDictionary *encodeRecord(const VDTNiceRecord *r) {
@@ -179,6 +180,7 @@ static NSString *outcomeCode(VDTNiceOutcome outcome) {
     BOOL paused;
     BOOL loaded;
     BOOL receiptDirty;
+    BOOL verifying;
 }
 - (void)reload:(NSDictionary *)prefs;
 - (void)reconcile;
@@ -187,6 +189,7 @@ static NSString *outcomeCode(VDTNiceOutcome outcome) {
 - (NSTimeInterval)retryClock;
 - (NSTimeInterval)nextRetryDelay;
 - (BOOL)restoreAll;
+- (NSUInteger)verifyManaged;
 - (int)save:(const VDTNiceRecord *)record target:(NSDictionary *)target;
 @end
 
@@ -288,7 +291,10 @@ static int writeStatusReceipt(VDTNiceStore *store, NSDictionary *receipt) {
     }
     if (error) { loadError = error; return; }
     if (![raw isKindOfClass:NSDictionary.class] || !text(raw[@"boot"], 100)) { loadError = EINVAL; return; }
-    if (![raw[@"boot"] isEqual:boot]) {
+    // A journal a pre-1.2.0 build wrote during THIS boot (kern.boottime token)
+    // is accepted exactly once and rewritten with the boot-session token.
+    BOOL migrateLegacy = VDTNiceBootTokenIsLegacyCurrent(raw[@"boot"]);
+    if (![raw[@"boot"] isEqual:boot] && !migrateLegacy) {
         // A PID+start token is only meaningful within its boot. Never restore
         // an old boot's baseline into a new boot, even if all numbers collide.
         // Discard the stale journal before any entry validation: a record an
@@ -318,7 +324,7 @@ static int writeStatusReceipt(VDTNiceStore *store, NSDictionary *receipt) {
         }
         validated[key] = @{@"target": target, @"record": encodeRecord(&r)};
     }
-    if (dropped) {
+    if (dropped || migrateLegacy) {
         int saved = writePlist(&store, VDT_NICE_JOURNAL, @{@"version": @1, @"boot": boot, @"records": validated});
         if (saved) { loadError = saved; return; }
     }
@@ -414,8 +420,27 @@ static int writeStatusReceipt(VDTNiceStore *store, NSDictionary *receipt) {
     outcome[@"evidence"] = ((result.outcome == VDTNiceApplied || result.outcome == VDTNiceRestored) && result.observedValid)
         ? (context.writeCalls ? @"written-verified" : @"matched-without-set") : @"execution-result";
     if (r.captured) outcome[@"original"] = @(r.originalValue);
+    NSDictionary *previous = outcomes[key];
+    NSUInteger drifts = [previous[@"driftCount"] unsignedIntegerValue];
+    if (result.drift) {
+        // External change re-asserted: keep a bounded count for the receipt.
+        drifts = MIN(drifts + 1, (NSUInteger)1000000);
+        outcome[@"lastDriftValue"] = @(result.driftValue);
+        outcome[@"lastDriftAt"] = @(NSDate.date.timeIntervalSince1970);
+    } else if (previous[@"lastDriftAt"]) {
+        outcome[@"lastDriftValue"] = previous[@"lastDriftValue"];
+        outcome[@"lastDriftAt"] = previous[@"lastDriftAt"];
+    }
+    if (drifts) outcome[@"driftCount"] = @(drifts);
     outcomes[key] = outcome;
-    receiptDirty = YES;
+    // A periodic verification that found everything unchanged is not a new
+    // display result: no receipt rewrite and no UI notification per tick.
+    BOOL unchanged = verifying && previous && !result.drift &&
+        [previous[@"state"] isEqual:outcome[@"state"]] &&
+        [(previous[@"observed"] ?: NSNull.null) isEqual:(outcome[@"observed"] ?: NSNull.null)] &&
+        [(previous[@"original"] ?: NSNull.null) isEqual:(outcome[@"original"] ?: NSNull.null)] &&
+        [previous[@"retryPending"] isEqual:outcome[@"retryPending"]];
+    if (!unchanged) receiptDirty = YES;
     // Bound failed/unmanaged observations as well as persistent records. Active
     // recovery records are never evicted just to satisfy this cache bound.
     if (outcomes.count > VDTNiceMaximumRecords) {
@@ -474,6 +499,28 @@ static int writeStatusReceipt(VDTNiceStore *store, NSDictionary *receipt) {
     // An unmanaged disabled/invalid target is a policy no-op, but retaining
     // its verified host identity is necessary for a source-matching receipt.
     [self runTarget:target enabled:enabled desired:[rule[@"value"] intValue]];
+}
+// Drift check: only re-reads instances this engine already manages (journal
+// records) whose rule is still enabled. No PID scan, no LaunchServices. A
+// matching value costs identity + getpriority; a drifted value is rewritten.
+// Instances already waiting on a backoff deadline are left to that deadline.
+- (NSUInteger)verifyManaged {
+    [self load]; [self checkRestoreRequest];
+    if (loadError || store.directoryFD < 0 || paused) return 0;
+    NSUInteger checked = 0;
+    verifying = YES;
+    for (NSString *key in [records.allKeys copy]) {
+        NSDictionary *target = records[key][@"target"];
+        NSDictionary *rule = ruleForTarget(target, rules);
+        if (![rule[@"enabled"] boolValue] || protectedRule(rule)) continue;
+        NSString *attemptKey = [key stringByAppendingString:@":apply"];
+        if ([attemptStates[attemptKey][@"pending"] boolValue]) continue;
+        [attemptStates removeObjectForKey:attemptKey];
+        [self apply:target];
+        ++checked;
+    }
+    verifying = NO;
+    return checked;
 }
 - (BOOL)restoreAll {
     [attempted removeAllObjects]; [attemptStates removeAllObjects]; [goneCleanupStarted removeAllObjects];
@@ -540,7 +587,8 @@ static int writeStatusReceipt(VDTNiceStore *store, NSDictionary *receipt) {
             if (failure) { ++pendingCount; state = current; error = [outcome[@"error"] intValue]; sawFailure = YES; }
             else if (!sawFailure && ![current isEqual:@"target-not-running"]) state = current;
             if (group.count == 1) {
-                for (NSString *field in @[@"observed", @"original", @"observedAt", @"writeCalls", @"evidence"])
+                for (NSString *field in @[@"observed", @"original", @"observedAt", @"writeCalls", @"evidence",
+                                          @"driftCount", @"lastDriftValue", @"lastDriftAt"])
                     if (outcome[field]) row[field] = outcome[field];
                 NSDictionary *target = outcome[@"target"];
                 row[@"pid"] = target[VDTTargetPidKey];
@@ -588,3 +636,4 @@ void vdt_nice_apply(NSDictionary *target) { [coordinator() apply:target]; }
 void vdt_nice_publish(void) { [coordinator() publish]; }
 NSTimeInterval vdt_nice_next_retry_delay(void) { return [coordinator() nextRetryDelay]; }
 BOOL vdt_nice_restore_all(void) { return [coordinator() restoreAll]; }
+NSUInteger vdt_nice_verify_managed(void) { return [coordinator() verifyManaged]; }

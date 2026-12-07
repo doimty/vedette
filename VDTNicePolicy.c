@@ -33,6 +33,8 @@ static VDTNiceResult resultFor(VDTNiceOutcome outcome) {
         .error = 0,
         .observedValid = false,
         .observedValue = 0,
+        .drift = false,
+        .driftValue = 0,
     };
     return result;
 }
@@ -146,9 +148,14 @@ static VDTNiceResult applyEnabled(pid_t pid,
     if (!readCurrent(pid, record, operations, &result, &current)) return result;
 
     bool wasCaptured = record->captured;
-    if (wasCaptured && !valueIsKnown(record, current)) {
-        result.outcome = VDTNiceConflict;
-        return result;
+    // An external change (process itself, launchd Nice, another tweak) is
+    // drift for an enabled rule: keep the first original as the restore
+    // baseline and write the configured value again. The external value is
+    // reported, never promoted to an owned/original value.
+    bool drift = wasCaptured && current != desired && !valueIsKnown(record, current);
+    if (drift) {
+        result.drift = true;
+        result.driftValue = current;
     }
 
     // A no-op still has to durably capture the original value on first use.
@@ -182,7 +189,7 @@ static VDTNiceResult applyEnabled(pid_t pid,
     }
     // Preserve the first original, but promote a currently observed known
     // non-original value before replacing any older pending intent.
-    if (current != intent.originalValue) {
+    if (!drift && current != intent.originalValue) {
         intent.ownsValue = true;
         intent.ownedValue = current;
     }

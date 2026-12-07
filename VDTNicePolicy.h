@@ -47,6 +47,11 @@ typedef struct {
     int error;
     bool observedValid;
     int observedValue;
+    // An enabled rule found a captured instance at a value Vedette neither
+    // recorded nor wrote (an external renice). It is re-asserted, never
+    // adopted as a new baseline; driftValue is the external value observed.
+    bool drift;
+    int driftValue;
 } VDTNiceResult;
 
 typedef struct {
@@ -61,6 +66,9 @@ bool VDTNiceValueIsValid(int value);
 bool VDTNiceRecordIsValid(const VDTNiceRecord *record);
 
 // Applies or restores one nice transition. Callback errors are errno values.
+// Enabled: an unknown current value on a captured record is drift and is
+// re-asserted to the configured value; the first original stays the restore
+// baseline. Disabled: an unknown value is still a Conflict (never overwritten).
 // A successful saveRecord(NULL, ...) removes persistent state. The caller's
 // record is advanced only after a successful save; on removal it is zeroed.
 VDTNiceResult VDTNiceTransition(pid_t pid,
