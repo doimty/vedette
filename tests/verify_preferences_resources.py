@@ -40,8 +40,15 @@ def verify(package):
     tweak = package / 'Library/MobileSubstrate/DynamicLibraries/Vedette.dylib'
     assert tweak.is_file(), 'Missing injected CPU-control library'
     assert b'VDTProbeRecordImpl' not in tweak.read_bytes(), 'Release diagnostic-only logger remains in injected library'
+    # 1.2.0: the policy engine (and with it the extension rule store/backend)
+    # lives in the vedetted launch daemon; Vedette.dylib is only a forwarder.
+    engine = package / 'usr/libexec/vedetted'
+    assert engine.is_file(), 'Missing vedetted engine daemon'
+    engine_bytes = engine.read_bytes()
+    assert b'VDTProbeRecordImpl' not in engine_bytes, 'Release diagnostic-only logger remains in engine daemon'
     for marker in (b'extensionConfigs', b'extensionIdentifier'):
-        assert marker in binary and marker in tweak.read_bytes(), 'Missing extension storage/backend marker: ' + repr(marker)
+        assert marker in binary and marker in engine_bytes, 'Missing extension storage/backend marker: ' + repr(marker)
+        assert marker not in tweak.read_bytes(), 'Forwarder dylib must not carry the rule store: ' + repr(marker)
     for symbol in (b'VDTHeaderCell', b'VDTAboutListController', b'VDTApplicationListSubcontrollerController', b'VDTDaemonListController', b'vdtHeader', b'Enabled Configurations', b'VDTActionListController', b'VDTExtensionListController'):
         assert symbol in binary, 'Missing UI implementation marker: ' + repr(symbol)
     for name in (b'CHPDaemonListController', b'CHPDaemonInfo', b'CHPDaemonList', b'CHPListController', b'CHPDaemonListObserver'):
