@@ -77,10 +77,10 @@ index 88e3565..06400af 100644
              otool -l "$binary" > /tmp/vedette-load-commands.txt
              grep -q 'LC_DYLD_CHAINED_FIXUPS' /tmp/vedette-load-commands.txt
 diff --git a/Makefile b/Makefile
-index adf342f..bae4751 100644
+index adf342f..c740961 100644
 --- a/Makefile
 +++ b/Makefile
-@@ -18,11 +18,13 @@ include $(THEOS)/makefiles/common.mk
+@@ -18,11 +18,19 @@ include $(THEOS)/makefiles/common.mk
  
  TWEAK_NAME = Vedette
  
@@ -89,6 +89,12 @@ index adf342f..bae4751 100644
 +# built into the vedetted launch daemon (vedetted/Makefile).
 +Vedette_FILES = Vedette.xm VDTProcessIdentity.c
  Vedette_CFLAGS = -fobjc-arc -I$(THEOS_PROJECT_DIR)
++# The forwarder no longer includes roothide.h (no jbroot paths), so module
++# autolinking would drop libroothide; RootHide builds keep it linked like every
++# other payload binary (release layout contract).
++ifeq ($(THEOS_PACKAGE_SCHEME),roothide)
++Vedette_LDFLAGS += -lroothide
++endif
  
  include $(THEOS_MAKE_PATH)/tweak.mk
 -SUBPROJECTS += vedetteprefs nicectl

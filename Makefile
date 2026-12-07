@@ -22,6 +22,12 @@ TWEAK_NAME = Vedette
 # built into the vedetted launch daemon (vedetted/Makefile).
 Vedette_FILES = Vedette.xm VDTProcessIdentity.c
 Vedette_CFLAGS = -fobjc-arc -I$(THEOS_PROJECT_DIR)
+# The forwarder no longer includes roothide.h (no jbroot paths), so module
+# autolinking would drop libroothide; RootHide builds keep it linked like every
+# other payload binary (release layout contract).
+ifeq ($(THEOS_PACKAGE_SCHEME),roothide)
+Vedette_LDFLAGS += -lroothide
+endif
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 SUBPROJECTS += vedetteprefs nicectl vedetted
