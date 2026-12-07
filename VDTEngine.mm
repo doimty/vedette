@@ -7,7 +7,7 @@
 // since 1.2.0 it runs in the root launch daemon vedetted. The event pipeline
 // below is the 1.1.15 one, moved verbatim where possible; what is new is the
 // low-frequency drift check, the periodic catch-up scan, the RunningBoard
-// state-change re-apply and the heartbeat (see "Resident engine" at the end).
+// state-change re-apply and the 30 s heartbeat (see "Resident engine" at the end).
 
 #import "Common.h"
 #import "VDTEngine.h"
@@ -517,6 +517,43 @@ static void publish_heartbeat_sync(void){
     notify_set_state(heartbeat_token, (uint64_t)time(NULL));
 }
 
+// Startup diagnostic (identity / memory-limit route) set once by main.mm and
+// republished with every heartbeat so the settings page can tell "running"
+// from "running, memory limit still low" or "child-supervisor mode".
+static volatile int32_t diagnostic_state = VDTEngineDiagnosticNone;
+static volatile int32_t diagnostic_limit_mb = 0;
+static int diagnostic_token = NOTIFY_TOKEN_INVALID;
+
+void VDTEnginePublishDiagnostic(VDTEngineDiagnosticState state, int32_t limitMB){
+    if (state == VDTEngineDiagnosticNone) return;
+    static dispatch_once_t once;
+    static dispatch_queue_t queue;
+    dispatch_once(&once, ^{ queue = dispatch_queue_create("com.doimty.vedette.diagnostic", DISPATCH_QUEUE_SERIAL); });
+    dispatch_sync(queue, ^{
+        if (diagnostic_token == NOTIFY_TOKEN_INVALID &&
+            notify_register_check(VDT_ENGINE_DIAGNOSTIC_NN, &diagnostic_token) != NOTIFY_STATUS_OK) {
+            diagnostic_token = NOTIFY_TOKEN_INVALID;
+            return;
+        }
+        notify_set_state(diagnostic_token, VDTEngineDiagnosticEncode((uint32_t)time(NULL), (uint32_t)geteuid(),
+                                                                     (uint32_t)state, limitMB));
+    });
+}
+
+void VDTEngineSetDiagnostic(VDTEngineDiagnosticState state, int32_t limitMB){
+    diagnostic_limit_mb = limitMB;
+    diagnostic_state = state;
+    VDTEnginePublishDiagnostic(state, limitMB);
+}
+
+// Independent fixed 30 s tick: liveness must not follow engineDriftInterval
+// (up to 600 s) while the settings page judges staleness at 90 s.
+static dispatch_source_t heartbeat_timer;
+static void heartbeat_tick_sync(void){
+    publish_heartbeat_sync();
+    VDTEnginePublishDiagnostic((VDTEngineDiagnosticState)diagnostic_state, diagnostic_limit_mb);
+}
+
 // Instances whose RunningBoard state changes were already resolved once, so a
 // state-change burst costs one proc_pidinfo per event, never a LaunchServices
 // lookup per event. Bounded; a reset only costs one extra resolution each.
@@ -571,7 +608,6 @@ static void handle_process_state_pid_sync(pid_t pid){
 }
 
 static void drift_check_sync(void){
-    publish_heartbeat_sync();
     // Nice: re-read only journal-backed instances with an enabled rule.
     vdt_nice_verify_managed();
     vdt_nice_publish();          // writes only when an outcome changed
@@ -667,8 +703,11 @@ void VDTEngineStart(void){
         CFNotificationCenterAddObserver(darwin, NULL, restoreAllMonitorsCallback, (CFStringRef)RESTORE_ALL_MONITORS_NN, NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
         dispatch_async(vedette_serial_queue(), ^{
             reloadPrefsSync();
-            publish_heartbeat_sync();
+            heartbeat_tick_sync();
             restart_timers_sync();
+            heartbeat_timer = start_timer(VDT_ENGINE_HEARTBEAT_SECONDS, 5, VDT_ENGINE_HEARTBEAT_SECONDS, ^{
+                heartbeat_tick_sync();
+            });
         });
     });
 }

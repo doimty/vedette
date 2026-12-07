@@ -26,5 +26,9 @@
 	<false/>
 	<key>EnableTransactions</key>
 	<false/>
+	<key>StandardErrorPath</key>
+	<string>/var/mobile/Library/Logs/vedetted.log</string>
+	<key>StandardOutPath</key>
+	<string>/var/mobile/Library/Logs/vedetted.log</string>
 </dict>
 </plist>
