@@ -447,8 +447,9 @@ static void check_grouping(void) {
     id snapshot = [(PSSpecifier *)ordered[1] propertyForKey:@"vdtListPrefsSnapshot"];
     REQ("group.snapshot", snapshot && snapshot == [(PSSpecifier *)ordered[5] propertyForKey:@"vdtListPrefsSnapshot"] &&
         [snapshot isEqual:getPrefs()]);
-    REQ("group.footer", [[(PSSpecifier *)ordered[0] propertyForKey:@"footerText"]
-        hasPrefix:@"Grouping reflects saved per-process switches"]);
+    // UI polish (96a1d8c) dropped the explanatory footer on the first group; the
+    // grouped header must stay footer-free (only the empty-list group has one).
+    REQ("group.footer", [(PSSpecifier *)ordered[0] propertyForKey:@"footerText"] == nil);
     NSArray *again = VDTGroupedListSpecifiers(source, @"applicationIdentifier", VDTConfigTypeApp,
         PSSpecifier.class, nil, @"empty.key");
     REQ("group.stable", again.count == ordered.count);
