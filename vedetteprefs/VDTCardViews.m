@@ -279,23 +279,24 @@ void VDTStyleGroupedCell(UITableViewCell *cell, UITableView *table, NSIndexPath 
     NSInteger rows = (table && indexPath) ? [table numberOfRowsInSection:indexPath.section] : 1;
     VDTGroupPosition position = rows <= 1 ? VDTGroupSingle
         : indexPath.row == 0 ? VDTGroupFirst : indexPath.row == rows - 1 ? VDTGroupLast : VDTGroupMiddle;
-    VDTGroupCardBackground *background = [cell.backgroundView isKindOfClass:VDTGroupCardBackground.class]
-        ? (VDTGroupCardBackground *)cell.backgroundView : [VDTGroupCardBackground new];
-    VDTGroupCardBackground *selected = [cell.selectedBackgroundView isKindOfClass:VDTGroupCardBackground.class]
-        ? (VDTGroupCardBackground *)cell.selectedBackgroundView : [VDTGroupCardBackground new];
+    UIBackgroundConfiguration *configuration = cell.backgroundConfiguration;
+    VDTGroupCardBackground *background = [configuration.customView isKindOfClass:VDTGroupCardBackground.class]
+        ? (VDTGroupCardBackground *)configuration.customView : [VDTGroupCardBackground new];
     background.position = position;
-    selected.position = position;
-    selected.pressed = YES;
-    // iOS 14+: stop UIKit from re-applying its own inset-grouped background
-    // (system white with a smaller radius) on top of our card on reuse.
-    if (@available(iOS 14.0, *)) {
-        cell.automaticallyUpdatesBackgroundConfiguration = NO;
-        if (cell.backgroundConfiguration) cell.backgroundConfiguration = nil;
-    }
-    cell.backgroundColor = UIColor.clearColor;
+    background.pressed = cell.isHighlighted || cell.isSelected;
     cell.contentView.backgroundColor = UIColor.clearColor;
-    if (cell.backgroundView != background) cell.backgroundView = background;
-    if (cell.selectedBackgroundView != selected) cell.selectedBackgroundView = selected;
+    cell.automaticallyUpdatesBackgroundConfiguration = NO;
+    if (configuration.customView != background) {
+        cell.backgroundColor = UIColor.clearColor;
+        configuration = [UIBackgroundConfiguration clearConfiguration];
+        configuration.customView = background;
+        cell.backgroundConfiguration = configuration;
+        // iOS 15+: keep the card through selection/configuration updates.
+        cell.configurationUpdateHandler = ^(UITableViewCell *updatedCell, UICellConfigurationState *state) {
+            background.pressed = state.isHighlighted || state.isSelected;
+            updatedCell.backgroundConfiguration = configuration;
+        };
+    }
     cell.tintColor = VDTColorAccent();
     // Disclosure rows carry no tile: indent their text to the titles above.
     id<VDTSpecifierCarrier> specifier = [cell respondsToSelector:@selector(specifier)]
