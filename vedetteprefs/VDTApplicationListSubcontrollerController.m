@@ -8,6 +8,7 @@
 #import "VDTLocalization.h"
 #import "VDTStyle.h"
 #import "VDTChipView.h"
+#import "VDTIconCache.h"
 
 // Cheap change token for the saved configuration. A rewrite replaces the file,
 // so mtime+size advance; an unchanged file must not rebuild the whole list.
@@ -18,8 +19,17 @@ static NSString *VDTApplicationListPrefsToken(void) {
         attributes[NSFileSize]];
 }
 
+// AltList's LSApplicationProxy category (in its framework), declared here so
+// this file does not pull a second LSApplicationProxy interface in.
+@interface NSObject (VDTAltListProxy)
+- (NSString *)atl_nameToDisplay;
+- (NSString *)atl_bundleIdentifier;
+@end
+
 @interface VDTApplicationListSubcontrollerController ()
 @property (nonatomic, copy) NSString *vdtLastPrefsToken;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, PSSpecifier *> *vdtIconWaiting;
+@property (nonatomic) BOOL vdtIconLoadScheduled;
 @end
 
 @implementation VDTApplicationListSubcontrollerController
@@ -128,10 +138,65 @@ VDT_STYLED_TABLE_HOOKS(VDTApplicationListSubcontrollerController)
     return _specifiers;
 }
 
+// AltList's own createSpecifier, minus its per-app icon queue: icons come
+// from the shared memory + disk cache (VDTIconCache) and only the missing ones
+// are rendered, in batches, and filled into visible rows in place.
 - (PSSpecifier *)createSpecifierForApplicationProxy:(LSApplicationProxy *)applicationProxy {
-    PSSpecifier *specifier = [super createSpecifierForApplicationProxy:applicationProxy];
+    PSCellType cellType = [self cellTypeForApplicationCells];
+    PSSpecifier *specifier = [PSSpecifier preferenceSpecifierNamed:[(id)applicationProxy atl_nameToDisplay]
+        target:self set:[self setterForSpecifierOfApplicationProxy:applicationProxy]
+        get:[self getterForSpecifierOfApplicationProxy:applicationProxy]
+        detail:nil cell:cellType edit:nil];
+    NSString *identifier = [(id)applicationProxy atl_bundleIdentifier];
+    specifier.identifier = identifier;
+    [specifier setProperty:identifier forKey:@"applicationIdentifier"];
+    Class cellClass = [self customCellClassForCellType:cellType];
+    if (cellClass) [specifier setProperty:cellClass forKey:@"cellClass"];
+    Class detailClass = [self detailControllerClassForSpecifierOfApplicationProxy:applicationProxy];
+    if (detailClass) specifier.detailControllerClass = detailClass;
+    [specifier setProperty:@YES forKey:@"enabled"];
     [specifier setProperty:@(VDTConfigTypeApp) forKey:@"configurationType"];
+
+    UIImage *icon = VDTIconCacheMemory(identifier);
+    [specifier setProperty:icon ?: _placeholderAppIcon forKey:@"iconImage"];
+    if (!icon && identifier.length) {
+        if (!self.vdtIconWaiting) self.vdtIconWaiting = [NSMutableDictionary dictionary];
+        self.vdtIconWaiting[identifier] = specifier;
+        [self vdtScheduleIconLoad];
+    }
     return specifier;
+}
+
+// One load per specifier rebuild, after every row of it was created.
+- (void)vdtScheduleIconLoad {
+    if (self.vdtIconLoadScheduled) return;
+    self.vdtIconLoadScheduled = YES;
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        VDTApplicationListSubcontrollerController *strongSelf = weakSelf;
+        if (!strongSelf) return;
+        strongSelf.vdtIconLoadScheduled = NO;
+        // Rows in list order, so the first screen fills in first.
+        NSMutableArray *order = [NSMutableArray array];
+        for (PSSpecifier *row in [strongSelf->_specifiers copy]) {
+            NSString *identifier = [row propertyForKey:@"applicationIdentifier"];
+            if ([identifier isKindOfClass:NSString.class] && strongSelf.vdtIconWaiting[identifier]) [order addObject:identifier];
+        }
+        for (NSString *identifier in strongSelf.vdtIconWaiting)
+            if (![order containsObject:identifier]) [order addObject:identifier];
+        CGFloat scale = strongSelf.traitCollection.displayScale;
+        VDTIconCacheLoad(order, scale, ^(NSDictionary<NSString *, UIImage *> *icons) {
+            VDTApplicationListSubcontrollerController *owner = weakSelf;
+            if (!owner) return;
+            for (NSString *identifier in icons) {
+                PSSpecifier *row = owner.vdtIconWaiting[identifier];
+                if (!row) continue;
+                [owner.vdtIconWaiting removeObjectForKey:identifier];
+                [row setProperty:icons[identifier] forKey:@"iconImage"];
+                [owner reloadSpecifier:row];
+            }
+        });
+    });
 }
 
 // The status is drawn as a chip in cellForRow; the native value stays empty.

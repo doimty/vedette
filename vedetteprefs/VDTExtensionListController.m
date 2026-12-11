@@ -7,19 +7,7 @@
 #import "VDTStyle.h"
 #import "VDTChipView.h"
 #import "VDTExtensionCatalog.h"
-
-// Private UIKit icon lookup, the same call AltList 9db09f9 uses for app rows.
-@interface UIImage (VDTApplicationIcon)
-+ (instancetype)_applicationIconImageForBundleIdentifier:(NSString *)bundleIdentifier format:(int)format scale:(CGFloat)scale;
-@end
-
-// Containing-app icons, shared by every list rebuild in this Settings process.
-static NSCache<NSString *, UIImage *> *VDTExtensionIconCache(void) {
-    static NSCache *cache;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ cache = [NSCache new]; });
-    return cache;
-}
+#import "VDTIconCache.h"
 
 static UIImage *VDTExtensionPlaceholderIcon(void) {
     return VDTTile(@"puzzlepiece.fill", VDTToneAccent, VDTTileSide);
@@ -104,36 +92,44 @@ static UIImage *VDTExtensionPlaceholderIcon(void) {
     if (![VDTExtensionCatalog sharedInstance].loading) [control endRefreshing];
 }
 
-// Icons load off the main thread once per host; rows keep the tile until then.
+// Containing-app icons come from the shared memory + disk cache
+// (VDTIconCache); missing ones load off the main thread once per host and are
+// filled into visible rows in place (a row reload flashes the card).
 - (void)loadIconsForHosts:(NSSet<NSString *> *)hosts {
-    if (![UIImage respondsToSelector:@selector(_applicationIconImageForBundleIdentifier:format:scale:)]) return;
     NSMutableSet *wanted = [hosts mutableCopy];
     [wanted minusSet:self.pendingIconHosts];
     if (!wanted.count) return;
     [self.pendingIconHosts unionSet:wanted];
-    CGFloat scale = self.traitCollection.displayScale > 0 ? self.traitCollection.displayScale : 2.0;
     __weak typeof(self) weakSelf = self;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        NSMutableDictionary<NSString *, UIImage *> *loaded = [NSMutableDictionary dictionary];
-        for (NSString *host in wanted) {
-            @autoreleasepool {
-                UIImage *icon = [UIImage _applicationIconImageForBundleIdentifier:host format:0 scale:scale];
-                if (icon) loaded[host] = icon;
-            }
+    VDTIconCacheLoad(wanted.allObjects, self.traitCollection.displayScale, ^(NSDictionary<NSString *, UIImage *> *loaded) {
+        VDTExtensionListController *strongSelf = weakSelf;
+        if (!strongSelf) return;
+        [strongSelf.pendingIconHosts minusSet:[NSSet setWithArray:loaded.allKeys]];
+        for (PSSpecifier *row in [strongSelf->_specifiers copy]) {
+            UIImage *icon = loaded[[row propertyForKey:@"containingAppIdentifier"] ?: @""];
+            if (!icon) continue;
+            [row setProperty:icon forKey:@"iconImage"];
+            [strongSelf vdtRefreshRowInPlace:row];
         }
-        dispatch_async(dispatch_get_main_queue(), ^{
-            for (NSString *host in loaded) [VDTExtensionIconCache() setObject:loaded[host] forKey:host];
-            VDTExtensionListController *strongSelf = weakSelf;
-            if (!strongSelf) return;
-            [strongSelf.pendingIconHosts minusSet:wanted];
-            for (PSSpecifier *row in [strongSelf->_specifiers copy]) {
-                UIImage *icon = loaded[[row propertyForKey:@"containingAppIdentifier"] ?: @""];
-                if (!icon) continue;
-                [row setProperty:icon forKey:@"iconImage"];
-                [strongSelf reloadSpecifier:row animated:NO];
-            }
-        });
     });
+}
+
+- (void)vdtRefreshRowInPlace:(PSSpecifier *)row {
+    NSInteger index = [self indexOfSpecifier:row];
+    if (index == NSNotFound) return;
+    NSIndexPath *indexPath = [self indexPathForIndex:index];
+    UITableViewCell *cell = indexPath ? [self.table cellForRowAtIndexPath:indexPath] : nil;
+    if (!cell) return;  // off screen: cellForRow picks the icon up later
+    SEL refresh = NSSelectorFromString(@"refreshCellContentsWithSpecifier:");
+    if (![cell respondsToSelector:refresh]) {
+        [self reloadSpecifier:row animated:NO];
+        return;
+    }
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+    [cell performSelector:refresh withObject:row];
+#pragma clang diagnostic pop
+    [self vdtDecorateCell:cell atIndexPath:indexPath];
 }
 
 - (void)refreshExtensionRecords {
@@ -172,7 +168,7 @@ static UIImage *VDTExtensionPlaceholderIcon(void) {
             [row setProperty:record forKey:@"vdtExtensionMetadata"];
             [row setProperty:@(VDTConfigTypeExtension) forKey:@"configurationType"];
             NSString *host = record[@"containingAppIdentifier"];
-            UIImage *icon = host.length ? [VDTExtensionIconCache() objectForKey:host] : nil;
+            UIImage *icon = VDTIconCacheMemory(host);
             if (host.length && !icon) [missingIcons addObject:host];
             [row setProperty:icon ?: VDTExtensionPlaceholderIcon() forKey:@"iconImage"];
             [rows addObject:row];
@@ -222,9 +218,8 @@ static UIImage *VDTExtensionPlaceholderIcon(void) {
     [self reloadSpecifiers];
 }
 
-- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    UITableViewCell *cell = [super tableView:tableView cellForRowAtIndexPath:indexPath];
-    VDTStyleGroupedCell(cell, tableView, indexPath);
+- (void)vdtDecorateCell:(UITableViewCell *)cell atIndexPath:(NSIndexPath *)indexPath {
+    VDTStyleGroupedCell(cell, self.table, indexPath);
     PSSpecifier *specifier = [self specifierAtIndexPath:indexPath];
     NSString *identifier = [specifier propertyForKey:@"extensionIdentifier"];
     if ([identifier isKindOfClass:NSString.class] && identifier.length) {
@@ -235,6 +230,11 @@ static UIImage *VDTExtensionPlaceholderIcon(void) {
         BOOL on = [key hasSuffix:@"· On"];
         VDTApplyChipAccessory(cell, VDTLoc(self.class, key), on ? VDTToneAccent : VDTToneNeutral, YES);
     }
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *cell = [super tableView:tableView cellForRowAtIndexPath:indexPath];
+    [self vdtDecorateCell:cell atIndexPath:indexPath];
     return cell;
 }
 
