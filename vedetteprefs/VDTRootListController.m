@@ -170,7 +170,7 @@ static BOOL VDTGlobalSwitchOn(NSDictionary *prefs) {
         [rootSpecifiers addObject:altListSpec];
 
         PSSpecifier *extensionListSpec = [self ruleLinkNamed:VDTLoc(self.class, @"App extensions")
-            detail:VDTExtensionListController.class cell:PSLinkCell symbol:@"puzzlepiece.extension.fill"
+            detail:VDTExtensionListController.class cell:PSLinkCell symbol:@"puzzlepiece.fill"
             type:VDTConfigTypeExtension];
         [rootSpecifiers addObject:extensionListSpec];
 

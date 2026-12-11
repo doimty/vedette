@@ -185,12 +185,39 @@ static UIColor *VDTTileGlyphColor(VDTTone tone) {
     return VDTColorAccent();
 }
 
+UIImage *VDTSystemSymbol(NSString *symbol, UIImageConfiguration *configuration) {
+    if (symbol.length == 0) return nil;
+    UIImage *image = [UIImage systemImageNamed:symbol withConfiguration:configuration];
+    if (image) return image;
+    static NSDictionary<NSString *, NSArray<NSString *> *> *fallbacks;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        fallbacks = @{
+            @"puzzlepiece.extension.fill": @[@"puzzlepiece.fill", @"square.grid.2x2.fill"],
+            @"puzzlepiece.extension": @[@"puzzlepiece", @"square.grid.2x2"],
+            @"shield.lefthalf.filled": @[@"shield.lefthalf.fill", @"shield.fill"],
+            @"list.bullet.rectangle": @[@"list.bullet"],
+            @"chevron.left.forwardslash.chevron.right": @[@"chevron.left.slash.chevron.right", @"doc.text"],
+            @"memorychip": @[@"cpu", @"square.stack.3d.up.fill"],
+            @"cpu": @[@"gauge", @"speedometer"],
+            @"gearshape.2.fill": @[@"gear"],
+            @"app.fill": @[@"square.fill"],
+            @"checkmark.seal": @[@"checkmark.circle"],
+        };
+    });
+    for (NSString *alternative in fallbacks[symbol]) {
+        image = [UIImage systemImageNamed:alternative withConfiguration:configuration];
+        if (image) return image;
+    }
+    return [UIImage systemImageNamed:@"circle.fill" withConfiguration:configuration];
+}
+
 static UIImage *VDTRenderTile(NSString *symbol, UIColor *wash, UIColor *glyphColor, CGFloat side) {
     // Small row tiles use side × 0.3; app-icon-sized tiles use side × 0.225.
     CGFloat radius = side > 44 ? side * 0.225 : side * 0.3;
     UIImageSymbolConfiguration *configuration = [UIImageSymbolConfiguration
         configurationWithPointSize:round(side * (side > 44 ? 0.43 : 0.47)) weight:UIImageSymbolWeightSemibold];
-    UIImage *glyph = [[UIImage systemImageNamed:symbol withConfiguration:configuration]
+    UIImage *glyph = [VDTSystemSymbol(symbol, configuration)
         imageWithTintColor:glyphColor renderingMode:UIImageRenderingModeAlwaysOriginal];
     UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
     format.opaque = NO;
@@ -243,8 +270,8 @@ UIImage *VDTBrandIcon(CGFloat side) {
     if (side <= 0) return nil;
     UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
     format.opaque = NO;
-    UIImage *glyph = [[UIImage systemImageNamed:@"shield.lefthalf.filled" withConfiguration:
-        [UIImageSymbolConfiguration configurationWithPointSize:round(side * 0.46) weight:UIImageSymbolWeightSemibold]]
+    UIImage *glyph = [VDTSystemSymbol(@"shield.lefthalf.fill",
+        [UIImageSymbolConfiguration configurationWithPointSize:round(side * 0.46) weight:UIImageSymbolWeightSemibold])
         imageWithTintColor:UIColor.whiteColor renderingMode:UIImageRenderingModeAlwaysOriginal];
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc]
         initWithSize:CGSizeMake(side, side) format:format];

@@ -117,7 +117,7 @@ static NSString *VDTCheckSectionTitle(Class owner, NSString *identifier) {
                 id value = [self.specifier propertyForKey:key];
                 if (value) [diagnostics setProperty:value forKey:key];
             }
-            [diagnostics setProperty:VDTTile(@"list.bullet.rectangle", VDTToneAccent, VDTTileSide) forKey:@"iconImage"];
+            [diagnostics setProperty:VDTTile(@"list.bullet", VDTToneAccent, VDTTileSide) forKey:@"iconImage"];
             [rows addObject:diagnostics];
         } else {
             for (NSDictionary *section in VDTCheckPresentationSections(model, YES)) {

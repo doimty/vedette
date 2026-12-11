@@ -5,8 +5,8 @@ UIColor *VDTAccentColor(void) {
 }
 
 UIImage *VDTSettingsSymbol(NSString *name) {
-    return [UIImage systemImageNamed:name withConfiguration:
-        [UIImageSymbolConfiguration configurationWithPointSize:21 weight:UIImageSymbolWeightRegular]];
+    return VDTSystemSymbol(name,
+        [UIImageSymbolConfiguration configurationWithPointSize:21 weight:UIImageSymbolWeightRegular]);
 }
 
 UIImage *VDTIconTile(NSString *symbol, UIColor *color) {

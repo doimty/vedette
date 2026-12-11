@@ -99,7 +99,7 @@ PSSpecifier *VDTCheckFieldSpecifier(NSDictionary *field) {
     NSString *symbol = nil;
     if ([self.fieldIdentifier isEqual:@"state"] && [tone isEqual:@"warning"])
         symbol = @"exclamationmark.triangle.fill";
-    self.stateIcon.image = symbol ? [UIImage systemImageNamed:symbol] : nil;
+    self.stateIcon.image = symbol ? VDTSystemSymbol(symbol, nil) : nil;
     self.stateIcon.hidden = !self.stateIcon.image;
     self.stateIcon.tintColor = VDTCheckStateColor(tone);
     self.fieldValue.textColor = VDTCheckStateColor(tone);

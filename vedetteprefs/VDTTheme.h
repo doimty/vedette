@@ -75,6 +75,9 @@ UIFont *VDTFont(VDTTextRole role);
 // Tinted rounded-square tile: tone wash at 16% with the tone's glyph colour.
 // Light and dark variants are registered in one UIImageAsset.
 UIImage *VDTTile(NSString *symbol, VDTTone tone, CGFloat side);
+// systemImageNamed with an iOS 13/14 fallback chain, so a symbol missing on an
+// older iOS never leaves an empty tile.
+UIImage *VDTSystemSymbol(NSString *symbol, UIImageConfiguration *configuration);
 // Fallback brand icon (icon gradient + white glyph) when the bundle image
 // cannot be loaded.
 UIImage *VDTBrandIcon(CGFloat side);

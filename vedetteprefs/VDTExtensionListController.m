@@ -22,7 +22,7 @@ static NSCache<NSString *, UIImage *> *VDTExtensionIconCache(void) {
 }
 
 static UIImage *VDTExtensionPlaceholderIcon(void) {
-    return VDTTile(@"puzzlepiece.extension.fill", VDTToneAccent, VDTTileSide);
+    return VDTTile(@"puzzlepiece.fill", VDTToneAccent, VDTTileSide);
 }
 
 @interface VDTExtensionListController ()

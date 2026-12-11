@@ -32,7 +32,7 @@
             target:self set:nil get:nil detail:nil cell:PSButtonCell edit:nil];
         [source setProperty:@"https://github.com/doimty/vedette" forKey:@"url"];
         [source setProperty:@YES forKey:@"vdtExternalLink"];
-        [source setProperty:VDTTile(@"chevron.left.forwardslash.chevron.right", VDTToneAccent, VDTTileSide) forKey:@"iconImage"];
+        [source setProperty:VDTTile(@"chevron.left.slash.chevron.right", VDTToneAccent, VDTTileSide) forKey:@"iconImage"];
         [source setButtonAction:@selector(openProjectLink:)];
         [items addObject:source];
 

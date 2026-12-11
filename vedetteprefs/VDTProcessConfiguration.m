@@ -539,7 +539,7 @@ static UITextField *VDTFindTextField(UIView *view) {
     VDTConfigType type = [self configurationType];
     NSString *symbol = @"gearshape.2.fill";
     if (type == VDTConfigTypeDaemon && [identifier isEqualToString:@"SpringBoard"]) symbol = @"house.fill";
-    else if (type == VDTConfigTypeExtension) symbol = @"puzzlepiece.extension.fill";
+    else if (type == VDTConfigTypeExtension) symbol = @"puzzlepiece.fill";
     else if (type == VDTConfigTypeApp) symbol = @"app.fill";
     PSSpecifier *header = VDTHeaderSpecifier([self vdtDisplayName], identifier, symbol);
     NSString *iconOwner = type == VDTConfigTypeApp ? identifier
