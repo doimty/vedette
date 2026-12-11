@@ -378,34 +378,18 @@ static UITextField *VDTFindTextField(UIView *view) {
 }
 
 - (void)vdtHideDisabledParameterRows:(NSMutableArray *)specifiers {
+    // No folding (Dome, 2026-12-12): parameter rows always stay visible;
+    // only mark them as child rows for indentation.
     for (PSSpecifier *toggle in [specifiers copy]) {
         NSArray *rows = [toggle propertyForKey:@"vdtDisclosureRows"];
         for (PSSpecifier *row in rows) [row setProperty:@YES forKey:@"vdtChildRow"];
-        if (rows.count && ![self vdtToggleIsOn:toggle]) [specifiers removeObjectsInArray:rows];
     }
 }
 
 - (void)vdtSyncDisclosureForToggle:(PSSpecifier *)toggle {
-    NSArray *rows = [toggle propertyForKey:@"vdtDisclosureRows"];
-    if (!rows.count || !_specifiers || ![_specifiers containsObject:toggle]) return;
-    BOOL shown = [_specifiers containsObject:rows.firstObject];
-    BOOL on = [self vdtToggleIsOn:toggle];
-    if (on == shown) return;
-    // Crossfade the whole table instead of row insert/delete animations:
-    // rows faded in place while the footer jumped, splitting the card.
-    __weak typeof(self) weakSelf = self;
-    [UIView transitionWithView:self.table duration:0.25
-        options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction
-        animations:^{
-            VDTProcessConfiguration *strongSelf = weakSelf;
-            if (!strongSelf) return;
-            if (on) [strongSelf insertContiguousSpecifiers:rows afterSpecifier:toggle animated:NO];
-            else [strongSelf removeContiguousSpecifiers:rows animated:NO];
-            [strongSelf vdtRedecorateVisibleCells];
-        } completion:^(BOOL finished) {
-            (void)finished;
-            [weakSelf vdtRedecorateVisibleCells];
-        }];
+    // Rows never fold; a toggle change only needs the cards restyled.
+    (void)toggle;
+    [self vdtRedecorateVisibleCells];
 }
 
 - (void)vdtRedecorateVisibleCells {

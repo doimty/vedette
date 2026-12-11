@@ -36,6 +36,7 @@ static CGPathRef VDTCardPath(CGRect rect, CGFloat radius, BOOL top, BOOL bottom,
 }
 
 @implementation VDTGroupCardBackground {
+    UIView *_glass;
     UIVisualEffectView *_blur;
     CAShapeLayer *_blurMask;
     CAShapeLayer *_fill;
@@ -49,9 +50,13 @@ static CGPathRef VDTCardPath(CGRect rect, CGFloat radius, BOOL top, BOOL bottom,
     // Frosted glass under the tinted fill; masked to the same card path.
     _blur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
     _blur.userInteractionEnabled = NO;
+    _glass = [UIView new];
+    _glass.userInteractionEnabled = NO;
+    _glass.clipsToBounds = YES;
     _blurMask = [CAShapeLayer layer];
-    _blur.layer.mask = _blurMask;
-    [self addSubview:_blur];
+    _glass.layer.mask = _blurMask;
+    [_glass addSubview:_blur];
+    [self addSubview:_glass];
     _fill = [CAShapeLayer layer];
     _edge = [CAShapeLayer layer];
     _edge.fillColor = nil;
@@ -94,9 +99,10 @@ static CGPathRef VDTCardPath(CGRect rect, CGFloat radius, BOOL top, BOOL bottom,
     [CATransaction setDisableActions:YES];
     CGPathRef fill = VDTCardPath(bounds, radius, top, bottom, YES);
     _fill.path = fill;
+    _glass.frame = bounds;
     _blur.frame = bounds;
     _blurMask.path = fill;
-    _blur.hidden = UIAccessibilityIsReduceTransparencyEnabled();
+    _glass.hidden = UIAccessibilityIsReduceTransparencyEnabled();
     CGPathRelease(fill);
     CGPathRef edge = VDTCardPath(edgeRect, MAX(0, radius - line / 2), top, bottom, NO);
     _edge.path = edge;
@@ -285,17 +291,6 @@ static CGPathRef VDTCardPath(CGRect rect, CGFloat radius, BOOL top, BOOL bottom,
 }
 @end
 
-@interface VDTClearSelectionView : UIView
-@end
-@implementation VDTClearSelectionView
-- (instancetype)initWithFrame:(CGRect)frame {
-    if (!(self = [super initWithFrame:frame])) return nil;
-    self.backgroundColor = UIColor.clearColor;
-    self.userInteractionEnabled = NO;
-    return self;
-}
-@end
-
 void VDTStyleGroupedCell(UITableViewCell *cell, UITableView *table, NSIndexPath *indexPath) {
     if (!cell || [cell conformsToProtocol:@protocol(VDTSelfStyledCell)]) return;
     NSInteger rows = (table && indexPath) ? [table numberOfRowsInSection:indexPath.section] : 1;
@@ -307,13 +302,12 @@ void VDTStyleGroupedCell(UITableViewCell *cell, UITableView *table, NSIndexPath 
     background.position = position;
     background.pressed = cell.isHighlighted || cell.isSelected;
     cell.contentView.backgroundColor = UIColor.clearColor;
-    // No system highlight: it drew a grey square-cornered plate behind the
-    // rounded card. The card's own pressed fill is the only feedback.
-    if (![cell.selectedBackgroundView isKindOfClass:VDTClearSelectionView.class]) {
-        cell.selectedBackgroundView = [VDTClearSelectionView new];
-        cell.multipleSelectionBackgroundView = [VDTClearSelectionView new];
-    }
-    cell.backgroundView = nil;
+    // No system highlight: it drew a grey square-cornered plate around the
+    // rounded card. isHighlighted still toggles with style None, so the
+    // card's own pressed fill stays the only feedback. Never touch
+    // backgroundView/backgroundColor after the configuration is set: UIKit
+    // drops the background configuration and the card disappears.
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
     cell.automaticallyUpdatesBackgroundConfiguration = NO;
     if (configuration.customView != background) {
         cell.backgroundColor = UIColor.clearColor;
