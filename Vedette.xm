@@ -472,24 +472,23 @@ static void drift_check_sync(void){
 static dispatch_source_t drift_timer;
 static dispatch_source_t fallback_scan_timer;
 
-static void start_engine_timer(dispatch_source_t *slot, int64_t seconds, dispatch_block_t work){
-    if (*slot) return;
+static dispatch_source_t start_engine_timer(int64_t seconds, dispatch_block_t work){
     dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
         vedette_serial_queue());
-    if (!timer) return;
+    if (!timer) return nil;
     uint64_t interval = (uint64_t)seconds * NSEC_PER_SEC;
     dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)interval),
         interval, interval / 10);
     dispatch_source_set_event_handler(timer, work);
     dispatch_resume(timer);
-    *slot = timer;
+    return timer;
 }
 
 static void install_engine_timers(void){
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        start_engine_timer(&drift_timer, 30, ^{ drift_check_sync(); });
-        start_engine_timer(&fallback_scan_timer, 120, ^{ reconcile_unreported_processes_sync(); });
+        drift_timer = start_engine_timer(30, ^{ drift_check_sync(); });
+        fallback_scan_timer = start_engine_timer(120, ^{ reconcile_unreported_processes_sync(); });
     });
 }
 
