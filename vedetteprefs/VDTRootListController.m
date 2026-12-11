@@ -210,7 +210,7 @@ static BOOL VDTGlobalSwitchOn(NSDictionary *prefs) {
 
         // About, with the colophon as this group's footer.
         PSSpecifier *aboutGroup = [PSSpecifier emptyGroupSpecifier];
-        [aboutGroup setProperty:VDTColophonView.class forKey:@"footerCellClass"];
+        [aboutGroup setProperty:NSStringFromClass(VDTColophonView.class) forKey:@"footerCellClass"];
         [rootSpecifiers addObject:aboutGroup];
         PSSpecifier *about = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"About Vedette")
             target:nil set:nil get:nil detail:VDTAboutListController.class cell:PSLinkCell edit:nil];
