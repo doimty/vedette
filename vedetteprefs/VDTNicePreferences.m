@@ -146,8 +146,8 @@ id VDTNicePreferenceValueWithPrefs(NSString *identifier, VDTConfigType type, NSS
         [value setProperty:VDT_NICE_VALUE_KEY forKey:@"key"];
         [value setProperty:VEDETTE_IDENTIFIER forKey:@"defaults"];
         // Protected targets keep the value editable while the switch stays locked.
-        if ([self isProtectedTarget])
-            [value setProperty:VDTTile(@"slider.horizontal.3", VDTToneMuted, VDTTileSide) forKey:@"iconImage"];
+        [value setProperty:VDTTile(@"number", [self isProtectedTarget] ? VDTToneMuted : VDTToneAccent, VDTTileSide)
+            forKey:@"iconImage"];
         _valueSpecifier = value;
         [_specifiers addObject:value];
         // The owner shows the value row only while the saved switch is on. A

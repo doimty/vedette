@@ -601,7 +601,9 @@ static UITextField *VDTFindTextField(UIView *view) {
         PSSpecifier *monitorEnabledGroupSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"CPU limits") target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
         [monitorEnabledGroupSpec setProperty:cpuLocked
             ? VDTLoc(self.class, @"Vedette never changes CPU limits for this process.")
-            : VDTLoc(self.class, @"Takes effect only while Vedette is on and the values are valid.") forKey:@"footerText"];
+            : [NSString stringWithFormat:@"%@\n%@",
+                VDTLoc(self.class, @"Terminate: 1–100%, Throttle: 1–255%; the interval applies to Terminate only."),
+                VDTLoc(self.class, @"Takes effect only while Vedette is on and the values are valid.")] forKey:@"footerText"];
         [rootSpecifiers addObject:monitorEnabledGroupSpec];
 
         PSSpecifier *monitorEnabledSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Enable CPU limits") target:self set:@selector(setProcessConfigValue:specifier:) get:@selector(readProcessConfigValue:) detail:nil cell:PSSwitchCell edit:nil];
@@ -615,10 +617,8 @@ static UITextField *VDTFindTextField(UIView *view) {
         _enabledSpecifier = monitorEnabledSpec;
         [rootSpecifiers addObject:monitorEnabledSpec];
 
-        // Parameters: one card right below the switch.
-        PSSpecifier *parametersGroupSpec = [PSSpecifier preferenceSpecifierNamed:@"" target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
-        [parametersGroupSpec setProperty:VDTLoc(self.class, @"Terminate: 1–100%, Throttle: 1–255%; the interval applies to Terminate only.") forKey:@"footerText"];
-        [rootSpecifiers addObject:parametersGroupSpec];
+        // Parameters stay in the switch's card (no group of their own).
+        VDTTone cpuTone = cpuLocked ? VDTToneMuted : VDTToneAccent;
 
         PSSpecifier *violationPolicySelectionSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Action") target:self set:@selector(setProcessConfigValue:specifier:) get:@selector(readProcessConfigValue:) detail:[VDTActionListController class] cell:PSLinkListCell edit:nil];
         [violationPolicySelectionSpec setValues:@[@(VDTViolationPolicyMonitorAndTerminate), @(VDTViolationPolicyThrottle)] titles:@[VDTLoc(self.class, @"Terminate"), VDTLoc(self.class, @"Throttle")]];
@@ -627,6 +627,7 @@ static UITextField *VDTFindTextField(UIView *view) {
         [violationPolicySelectionSpec setProperty:VEDETTE_IDENTIFIER forKey:@"defaults"];
         [violationPolicySelectionSpec setProperty:PREFS_CHANGED_NN forKey:@"PostNotification"];
         [violationPolicySelectionSpec setProperty:@(!cpuLocked) forKey:@"enabled"];
+        [violationPolicySelectionSpec setProperty:VDTTile(@"slider.horizontal.3", cpuTone, VDTTileSide) forKey:@"iconImage"];
         _policySpecifier = violationPolicySelectionSpec;
         [rootSpecifiers addObject:violationPolicySelectionSpec];
 
@@ -639,6 +640,7 @@ static UITextField *VDTFindTextField(UIView *view) {
         [maxCPUUsageSpec setProperty:@"%" forKey:@"vdtUnit"];
         [maxCPUUsageSpec setProperty:PREFS_CHANGED_NN forKey:@"PostNotification"];
         [maxCPUUsageSpec setProperty:VEDETTE_IDENTIFIER forKey:@"defaults"];
+        [maxCPUUsageSpec setProperty:VDTTile(@"percent", cpuTone, VDTTileSide) forKey:@"iconImage"];
         _percentageSpecifier = maxCPUUsageSpec;
         [rootSpecifiers addObject:maxCPUUsageSpec];
 
@@ -650,11 +652,12 @@ static UITextField *VDTFindTextField(UIView *view) {
         [intervalSpec setProperty:VDTLoc(self.class, @"sec") forKey:@"vdtUnit"];
         [intervalSpec setProperty:PREFS_CHANGED_NN forKey:@"PostNotification"];
         [intervalSpec setProperty:VEDETTE_IDENTIFIER forKey:@"defaults"];
+        [intervalSpec setProperty:VDTTile(@"timer", cpuTone, VDTTileSide) forKey:@"iconImage"];
         _intervalSpecifier = intervalSpec;
         [self vdtUpdateIntervalAvailabilityForPolicy:valueForProcessConfigKey(validIdentifier, @"violationPolicy",
             @(VDTViolationPolicyMonitorAndTerminate), [self configurationType]) reload:NO];
         [rootSpecifiers addObject:intervalSpec];
-        [monitorEnabledSpec setProperty:@[parametersGroupSpec, violationPolicySelectionSpec,
+        [monitorEnabledSpec setProperty:@[violationPolicySelectionSpec,
             maxCPUUsageSpec, intervalSpec] forKey:@"vdtDisclosureRows"];
 
         // Keep the nice controls independent from the legacy CPU rule editor.
@@ -711,6 +714,8 @@ static UITextField *VDTFindTextField(UIView *view) {
         [memoryInactiveSpec setProperty:VDTLoc(self.class, @"Inactive limit") forKey:@"label"];
         [memoryInactiveSpec setProperty:@"MiB" forKey:@"vdtUnit"];
         [rootSpecifiers addObject:memoryInactiveSpec];
+        [memoryActiveSpec setProperty:VDTTile(@"bolt.fill", locked ? VDTToneMuted : VDTToneAccent, VDTTileSide) forKey:@"iconImage"];
+        [memoryInactiveSpec setProperty:VDTTile(@"moon.fill", locked ? VDTToneMuted : VDTToneAccent, VDTTileSide) forKey:@"iconImage"];
         [memoryEnabledSpec setProperty:@[memoryActiveSpec, memoryInactiveSpec] forKey:@"vdtDisclosureRows"];
 
         //Reclaim priority rule
@@ -734,6 +739,7 @@ static UITextField *VDTFindTextField(UIView *view) {
         [jetsamBandSpec setProperty:@"jetsamRules" forKey:@"vdtRuleSection"];
         [jetsamBandSpec setProperty:VDTLoc(self.class, @"Priority band") forKey:@"label"];
         [rootSpecifiers addObject:jetsamBandSpec];
+        [jetsamBandSpec setProperty:VDTTile(@"list.number", locked ? VDTToneMuted : VDTToneAccent, VDTTileSide) forKey:@"iconImage"];
         [jetsamEnabledSpec setProperty:@[jetsamBandSpec] forKey:@"vdtDisclosureRows"];
 
         if ([self configurationType] == VDTConfigTypeExtension) {

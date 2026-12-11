@@ -92,7 +92,9 @@ static CGPathRef VDTCardPath(CGRect rect, CGFloat radius, BOOL top, BOOL bottom,
     CGPathRelease(edge);
     _edge.lineWidth = line;
     // CGColor never follows the interface style: resolve on every layout.
-    _edge.strokeColor = [VDTWash(top ? 0.10 : 0.06, top ? 0.20 : 0.12) resolvedColorWithTraitCollection:traits].CGColor;
+    // One stroke colour for every position: a darker top row made the side
+    // edges visibly step where the first row meets the next one.
+    _edge.strokeColor = [VDTWash(0.08, 0.16) resolvedColorWithTraitCollection:traits].CGColor;
     _fill.fillColor = [(_pressed ? VDTColorCardPressed() : VDTColorCard()) resolvedColorWithTraitCollection:traits].CGColor;
     [CATransaction commit];
 }
@@ -284,7 +286,14 @@ void VDTStyleGroupedCell(UITableViewCell *cell, UITableView *table, NSIndexPath 
     background.position = position;
     selected.position = position;
     selected.pressed = YES;
+    // iOS 14+: stop UIKit from re-applying its own inset-grouped background
+    // (system white with a smaller radius) on top of our card on reuse.
+    if (@available(iOS 14.0, *)) {
+        cell.automaticallyUpdatesBackgroundConfiguration = NO;
+        if (cell.backgroundConfiguration) cell.backgroundConfiguration = nil;
+    }
     cell.backgroundColor = UIColor.clearColor;
+    cell.contentView.backgroundColor = UIColor.clearColor;
     if (cell.backgroundView != background) cell.backgroundView = background;
     if (cell.selectedBackgroundView != selected) cell.selectedBackgroundView = selected;
     cell.tintColor = VDTColorAccent();
