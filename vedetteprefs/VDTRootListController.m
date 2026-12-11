@@ -302,6 +302,17 @@ static BOOL VDTGlobalSwitchOn(NSDictionary *prefs) {
     return height > 0 && height < VDTRowMinHeight ? VDTRowMinHeight : height;
 }
 
+- (void)reloadSpecifier:(PSSpecifier *)specifier animated:(BOOL)animated {
+    [super reloadSpecifier:specifier animated:animated];
+    // PSListController refreshes a visible cell in place without
+    // cellForRowAtIndexPath, which resets its background: restyle the cards.
+    if (!self.isViewLoaded) return;
+    for (UITableViewCell *cell in self.table.visibleCells) {
+        NSIndexPath *indexPath = [self.table indexPathForCell:cell];
+        if (indexPath) [self decorateCell:cell atIndexPath:indexPath tableView:self.table];
+    }
+}
+
 - (void)traitCollectionDidChange:(UITraitCollection *)previous {
     [super traitCollectionDidChange:previous];
     if (previous && ![previous.preferredContentSizeCategory isEqualToString:self.traitCollection.preferredContentSizeCategory]) {

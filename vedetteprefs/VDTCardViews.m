@@ -2,6 +2,11 @@
 #import "VDTCardViews.h"
 #import <QuartzCore/QuartzCore.h>
 
+@protocol VDTSpecifierCarrier <NSObject>
+- (id)specifier;
+- (id)propertyForKey:(NSString *)key;
+@end
+
 // Arc-only rounded path (CGPathAddArcToPoint), so the fill and the hairline
 // follow exactly the same curve. An open path skips the inner edges between
 // adjacent rows of one group.
@@ -283,6 +288,13 @@ void VDTStyleGroupedCell(UITableViewCell *cell, UITableView *table, NSIndexPath 
     if (cell.backgroundView != background) cell.backgroundView = background;
     if (cell.selectedBackgroundView != selected) cell.selectedBackgroundView = selected;
     cell.tintColor = VDTColorAccent();
+    // Disclosure rows carry no tile: indent their text to the titles above.
+    id<VDTSpecifierCarrier> specifier = [cell respondsToSelector:@selector(specifier)]
+        ? [(id<VDTSpecifierCarrier>)cell specifier] : nil;
+    BOOL child = [specifier respondsToSelector:@selector(propertyForKey:)]
+        && [[specifier propertyForKey:@"vdtChildRow"] boolValue] && !cell.imageView.image;
+    cell.indentationWidth = VDTTileSide + 16;
+    cell.indentationLevel = child ? 1 : 0;
     cell.textLabel.font = VDTFont(VDTTextRowTitle);
     cell.textLabel.textColor = VDTColorText();
     cell.textLabel.numberOfLines = 0;

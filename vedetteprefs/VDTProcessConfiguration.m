@@ -380,6 +380,7 @@ static UITextField *VDTFindTextField(UIView *view) {
 - (void)vdtHideDisabledParameterRows:(NSMutableArray *)specifiers {
     for (PSSpecifier *toggle in [specifiers copy]) {
         NSArray *rows = [toggle propertyForKey:@"vdtDisclosureRows"];
+        for (PSSpecifier *row in rows) [row setProperty:@YES forKey:@"vdtChildRow"];
         if (rows.count && ![self vdtToggleIsOn:toggle]) [specifiers removeObjectsInArray:rows];
     }
 }
@@ -396,15 +397,26 @@ static UITextField *VDTFindTextField(UIView *view) {
     [CATransaction begin];
     [CATransaction setCompletionBlock:^{
         VDTProcessConfiguration *strongSelf = weakSelf;
-        if (strongSelf.isViewLoaded) VDTRefreshGroupCards(strongSelf.table);
+        [strongSelf vdtRedecorateVisibleCells];
     }];
     if (on) [self insertContiguousSpecifiers:rows afterSpecifier:toggle animated:YES];
     else [self removeContiguousSpecifiers:rows animated:YES];
     [CATransaction commit];
 }
 
+- (void)vdtRedecorateVisibleCells {
+    if (!self.isViewLoaded) return;
+    for (UITableViewCell *cell in self.table.visibleCells) {
+        NSIndexPath *indexPath = [self.table indexPathForCell:cell];
+        if (indexPath) [self vdtDecorateCell:cell atIndexPath:indexPath tableView:self.table];
+    }
+}
+
 - (void)reloadSpecifier:(PSSpecifier *)specifier animated:(BOOL)animated {
     [super reloadSpecifier:specifier animated:animated];
+    // PSListController refreshes a visible cell in place without
+    // cellForRowAtIndexPath, which resets its background: restyle the cards.
+    [self vdtRedecorateVisibleCells];
     // Every save path rereads its switch through here, including failures.
     [self vdtSyncDisclosureForToggle:specifier];
 }

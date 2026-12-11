@@ -152,7 +152,10 @@ id VDTNicePreferenceValueWithPrefs(NSString *identifier, VDTConfigType type, NSS
         [_specifiers addObject:value];
         // The owner shows the value row only while the saved switch is on. A
         // protected target cannot be switched on, so its value stays editable.
-        if (![self isProtectedTarget]) [enabled setProperty:@[value] forKey:@"vdtDisclosureRows"];
+        if (![self isProtectedTarget]) {
+            [enabled setProperty:@[value] forKey:@"vdtDisclosureRows"];
+            [value setProperty:@YES forKey:@"vdtChildRow"];
+        }
 
         if (self.configurationType == VDTConfigTypeExtension) {
             _inheritanceSpecifier = [PSSpecifier emptyGroupSpecifier];
