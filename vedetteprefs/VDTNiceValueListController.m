@@ -12,6 +12,16 @@
     VDTStyleTable(self.table);
 }
 
+- (UITableViewStyle)tableViewStyle { return UITableViewStyleInsetGrouped; }
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *cell = [super tableView:tableView cellForRowAtIndexPath:indexPath];
+    VDTStyleGroupedCell(cell, tableView, indexPath);
+    return cell;
+}
+
+VDT_STYLED_TABLE_HOOKS(VDTNiceValueListController)
+
 - (VDTNicePreferences *)nicePreferencesOwner {
     PSViewController *controller = self.parentController;
     while (controller && ![controller isKindOfClass:[VDTProcessConfiguration class]])

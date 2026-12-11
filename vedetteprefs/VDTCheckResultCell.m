@@ -1,19 +1,19 @@
 // Copyright (c) 2026 Vedette contributors. SPDX-License-Identifier: GPL-3.0-only
 #import "VDTCheckResultCell.h"
 #import "VDTCheckDetailsController.h"
+#import "VDTCheckSummaryCell.h"
+#import "VDTChipView.h"
 #import "VDTStyle.h"
 #import "VDTLocalization.h"
 
 UIColor *VDTCheckStateColor(NSString *tone) {
-    if ([tone isEqual:@"ok"]) return VDTAccentColor();
-    if ([tone isEqual:@"plain"]) return UIColor.labelColor;
-    if ([tone isEqual:@"warning"]) return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
-        return traits.userInterfaceStyle == UIUserInterfaceStyleDark
-            ? [UIColor colorWithRed:1 green:0.624 blue:0.039 alpha:1]
-            : [UIColor colorWithRed:0.604 green:0.302 blue:0 alpha:1];
-    }];
-    return UIColor.secondaryLabelColor;
+    // Success is green, never the brand accent; all tones pass 4.5:1.
+    if ([tone isEqual:@"ok"]) return VDTToneColor(VDTToneOK);
+    if ([tone isEqual:@"warning"]) return VDTToneColor(VDTToneWarning);
+    if ([tone isEqual:@"plain"]) return VDTColorText();
+    return VDTColorSecondary();
 }
+
 PSSpecifier *VDTCheckResultSpecifier(NSDictionary *model) {
     NSString *title = [model[@"title"] isKindOfClass:NSString.class] ? model[@"title"] : @"";
     PSSpecifier *row = [PSSpecifier preferenceSpecifierNamed:title target:nil set:nil get:nil
@@ -23,14 +23,16 @@ PSSpecifier *VDTCheckResultSpecifier(NSDictionary *model) {
     [row setProperty:[model copy] forKey:@"vdtCheckModel"];
     return row;
 }
+
 @interface VDTCheckResultCell ()
+@property(nonatomic, strong) UIImageView *tile;
 @property(nonatomic, strong) UILabel *checkTitle;
-@property(nonatomic, strong) UILabel *checkState;
-@property(nonatomic, strong) UIImageView *statusIcon;
+@property(nonatomic, strong) VDTChipView *chip;
 @property(nonatomic, strong) UIView *statusSpacer;
-@property(nonatomic, strong) UIStackView *statusStack;
 @property(nonatomic, strong) UIStackView *heading;
+@property(nonatomic, strong) UIStackView *row;
 @end
+
 @implementation VDTCheckResultCell
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)identifier specifier:(PSSpecifier *)specifier {
     self = [super initWithStyle:style reuseIdentifier:identifier specifier:specifier];
@@ -40,43 +42,40 @@ PSSpecifier *VDTCheckResultSpecifier(NSDictionary *model) {
     self.contentView.preservesSuperviewLayoutMargins = YES;
     self.textLabel.hidden = YES;
     self.detailTextLabel.hidden = YES;
-    self.checkTitle = [UILabel new]; self.checkState = [UILabel new];
-    for (UILabel *label in @[self.checkTitle, self.checkState]) {
-        label.numberOfLines = 0;
-        label.adjustsFontForContentSizeCategory = YES;
-        label.isAccessibilityElement = NO;
-        label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
-    }
-    self.checkTitle.textColor = UIColor.labelColor;
+    self.tile = [UIImageView new];
+    self.tile.translatesAutoresizingMaskIntoConstraints = NO;
+    self.tile.isAccessibilityElement = NO;
+    [NSLayoutConstraint activateConstraints:@[
+        [self.tile.widthAnchor constraintEqualToConstant:VDTTileSide],
+        [self.tile.heightAnchor constraintEqualToConstant:VDTTileSide]
+    ]];
+    self.checkTitle = [UILabel new];
+    self.checkTitle.numberOfLines = 0;
+    self.checkTitle.adjustsFontForContentSizeCategory = YES;
+    self.checkTitle.isAccessibilityElement = NO;
+    self.checkTitle.font = VDTFont(VDTTextRowTitle);
+    self.checkTitle.textColor = VDTColorText();
     [self.checkTitle setContentHuggingPriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisHorizontal];
-    [self.checkState setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
-    self.statusIcon = [UIImageView new];
-    self.statusIcon.contentMode = UIViewContentModeScaleAspectFit;
-    self.statusIcon.isAccessibilityElement = NO;
-    self.statusIcon.hidden = YES;
-    NSLayoutConstraint *iconWidth = [self.statusIcon.widthAnchor constraintEqualToConstant:16];
-    iconWidth.priority = 999;
-    iconWidth.active = YES;
-    [self.statusIcon.heightAnchor constraintEqualToConstant:16].active = YES;
+    self.chip = [[VDTChipView alloc] initWithLarge:NO];
+    self.chip.isAccessibilityElement = NO;
     self.statusSpacer = [UIView new];
     self.statusSpacer.isAccessibilityElement = NO;
     [self.statusSpacer setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
-    [self.checkState setContentHuggingPriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisHorizontal];
-    self.statusStack = [[UIStackView alloc] initWithArrangedSubviews:@[self.statusSpacer, self.statusIcon, self.checkState]];
-    self.statusStack.axis = UILayoutConstraintAxisHorizontal;
-    self.statusStack.alignment = UIStackViewAlignmentCenter;
-    self.statusStack.spacing = 6;
-    self.heading = [[UIStackView alloc] initWithArrangedSubviews:@[self.checkTitle, self.statusStack]];
+    self.heading = [[UIStackView alloc] initWithArrangedSubviews:@[self.checkTitle, self.statusSpacer, self.chip]];
     self.heading.spacing = 12;
-    UIStackView *column = self.heading;
-    column.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.contentView addSubview:column];
+    self.heading.alignment = UIStackViewAlignmentCenter;
+    self.row = [[UIStackView alloc] initWithArrangedSubviews:@[self.tile, self.heading]];
+    self.row.axis = UILayoutConstraintAxisHorizontal;
+    self.row.alignment = UIStackViewAlignmentCenter;
+    self.row.spacing = 12;
+    self.row.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.contentView addSubview:self.row];
     UILayoutGuide *margins = self.contentView.layoutMarginsGuide;
     [NSLayoutConstraint activateConstraints:@[
-        [column.leadingAnchor constraintEqualToAnchor:margins.leadingAnchor],
-        [column.trailingAnchor constraintEqualToAnchor:margins.trailingAnchor],
-        [column.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:11],
-        [column.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-11]
+        [self.row.leadingAnchor constraintEqualToAnchor:margins.leadingAnchor],
+        [self.row.trailingAnchor constraintEqualToAnchor:margins.trailingAnchor],
+        [self.row.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:11],
+        [self.row.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-11]
     ]];
     [self updateHeadingLayout];
     [self updateCheck:specifier];
@@ -84,18 +83,16 @@ PSSpecifier *VDTCheckResultSpecifier(NSDictionary *model) {
 }
 - (void)updateHeadingForWidth:(CGFloat)width {
     CGFloat available = MAX(0, width - self.contentView.directionalLayoutMargins.leading
-        - self.contentView.directionalLayoutMargins.trailing);
+        - self.contentView.directionalLayoutMargins.trailing - VDTTileSide - 12);
     CGFloat needed = [self.checkTitle sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)].width
-        + [self.checkState sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)].width
-        + (self.statusIcon.hidden ? 6 : 28) + 12;
+        + [self.chip systemLayoutSizeFittingSize:UILayoutFittingCompressedSize].width + 12;
+    // Accessibility sizes (or a heading that cannot fit) stack the chip below.
     BOOL large = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory)
         || (available > 0 && needed > available);
     self.heading.axis = large ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
-    self.heading.alignment = large ? UIStackViewAlignmentFill : UIStackViewAlignmentFirstBaseline;
-    self.heading.spacing = large ? 5 : 12;
+    self.heading.alignment = large ? UIStackViewAlignmentLeading : UIStackViewAlignmentCenter;
+    self.heading.spacing = large ? 6 : 12;
     self.statusSpacer.hidden = large;
-    BOOL rtl = self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
-    self.checkState.textAlignment = large ? NSTextAlignmentNatural : (rtl ? NSTextAlignmentLeft : NSTextAlignmentRight);
 }
 - (void)updateHeadingLayout { [self updateHeadingForWidth:self.contentView.bounds.size.width]; }
 - (void)layoutSubviews {
@@ -113,32 +110,27 @@ PSSpecifier *VDTCheckResultSpecifier(NSDictionary *model) {
 }
 - (void)traitCollectionDidChange:(UITraitCollection *)previous {
     [super traitCollectionDidChange:previous];
-    for (UILabel *label in @[self.checkTitle, self.checkState])
-        label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
     [self updateHeadingLayout];
 }
 - (void)updateCheck:(PSSpecifier *)specifier {
     NSDictionary *model = [specifier propertyForKey:@"vdtCheckModel"];
     if (![model isKindOfClass:NSDictionary.class]) model = @{};
+    NSString *symbol = [specifier propertyForKey:@"vdtCheckSymbol"];
+    self.tile.image = VDTTile(symbol.length ? symbol : @"checkmark.seal", VDTToneAccent, VDTTileSide);
     self.checkTitle.text = [model[@"title"] isKindOfClass:NSString.class] ? model[@"title"] : @"";
-    self.checkState.text = [model[@"compactState"] isKindOfClass:NSString.class] ? model[@"compactState"] : @"";
-    NSString *tone = [model[@"compactTone"] isKindOfClass:NSString.class] ? model[@"compactTone"] : @"neutral";
-    NSString *symbol = [tone isEqual:@"warning"] ? @"exclamationmark.triangle.fill" : nil;
-    self.statusIcon.image = symbol ? [UIImage systemImageNamed:symbol] : nil;
-    self.statusIcon.hidden = !self.statusIcon.image;
-    self.statusIcon.tintColor = VDTCheckStateColor(tone);
-    self.checkState.textColor = VDTCheckStateColor(tone);
+    NSString *state = [model[@"compactState"] isKindOfClass:NSString.class] ? model[@"compactState"] : @"";
+    [self.chip setText:state tone:VDTCheckToneForModel(model) dot:YES busy:[model[@"compactBusy"] boolValue]];
     [self updateHeadingLayout];
     self.isAccessibilityElement = YES;
     self.accessibilityLabel = self.checkTitle.text;
-    self.accessibilityValue = self.checkState.text;
+    self.accessibilityValue = state;
     self.accessibilityHint = VDTLoc(self.class, @"Check details");
     self.accessibilityTraits = UIAccessibilityTraitButton;
 }
 - (void)prepareForReuse {
     [super prepareForReuse];
-    self.checkTitle.text = @""; self.checkState.text = @"";
-    self.statusIcon.image = nil; self.statusIcon.hidden = YES;
+    self.checkTitle.text = @"";
+    [self.chip setText:@"" tone:VDTToneNeutral dot:NO busy:NO];
     self.accessibilityLabel = nil; self.accessibilityValue = nil;
 }
 - (void)refreshCellContentsWithSpecifier:(PSSpecifier *)specifier {

@@ -6,6 +6,7 @@
 #import "VDTProcessConfiguration.h"
 #import "VDTNicePreferences.h"
 #import "VDTLocalization.h"
+#import "VDTStyle.h"
 #import "../VDTNiceShared.h"
 #import "../VDTResourceShared.h"
 #include <notify.h>
@@ -64,9 +65,16 @@
     NSDictionary *context = [self checkContext];
     NSArray *models = VDTReadCheckResultModels(context, _nicePending,
         ^NSString *(NSString *key) { return VDTLoc(self.class, key); });
-    for (NSUInteger index = 0; index < _resultRows.count; index++) {
+    for (NSUInteger index = 0; index < _resultRows.count && index < models.count; index++) {
         PSSpecifier *row = _resultRows[index];
         NSDictionary *model = models[index];
+        // Display-only busy flag for the chip spinner: the nice row while this
+        // page has requested a check. Never derived from localized text.
+        if (index == 0 && _nicePending) {
+            NSMutableDictionary *busy = [model mutableCopy];
+            busy[@"compactBusy"] = @YES;
+            model = [busy copy];
+        }
         [row setName:model[@"title"]];
         [row setProperty:model forKey:@"vdtCheckModel"];
         // Refresh navigation identity along with the displayed result. A cached
@@ -88,15 +96,19 @@
             @"Tap a result for details.") forKey:@"footerText"];
         [rows addObject:group];
         NSMutableArray *results = [NSMutableArray array];
+        NSArray *symbols = @[@"speedometer", @"memorychip", @"arrow.3.trianglepath"];
         for (NSUInteger index = 0; index < 3; index++) {
             PSSpecifier *result = VDTCheckResultSpecifier(@{});
+            [result setProperty:symbols[index] forKey:@"vdtCheckSymbol"];
             [results addObject:result]; [rows addObject:result];
         }
         _resultRows = [results copy];
-        [rows addObject:[PSSpecifier emptyGroupSpecifier]];
+        // The retry action belongs to the same card as the results it refreshes.
         PSSpecifier *retry = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Check / retry nice")
             target:self set:nil get:nil detail:nil cell:PSButtonCell edit:nil];
-        [retry setButtonAction:@selector(requestNiceRetry)]; [rows addObject:retry];
+        [retry setButtonAction:@selector(requestNiceRetry)];
+        [retry setProperty:VDTTile(@"arrow.clockwise", VDTToneAccent, VDTTileSide) forKey:@"iconImage"];
+        [rows addObject:retry];
         _specifiers = [rows copy];
     }
     [self reloadModels];

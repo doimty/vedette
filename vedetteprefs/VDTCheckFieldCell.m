@@ -2,6 +2,7 @@
 #import "VDTCheckFieldCell.h"
 #import "VDTCheckResultCell.h"
 #import "VDTCheckFieldLayout.h"
+#import "VDTStyle.h"
 
 PSSpecifier *VDTCheckFieldSpecifier(NSDictionary *field) {
     PSSpecifier *row = [PSSpecifier preferenceSpecifierNamed:@"" target:nil set:nil get:nil
@@ -31,9 +32,9 @@ PSSpecifier *VDTCheckFieldSpecifier(NSDictionary *field) {
         label.adjustsFontForContentSizeCategory = YES;
         label.isAccessibilityElement = NO;
     }
-    self.fieldLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
-    self.fieldLabel.textColor = UIColor.secondaryLabelColor;
-    self.fieldValue.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    self.fieldLabel.font = VDTFont(VDTTextRowValue);
+    self.fieldLabel.textColor = VDTColorSecondary();
+    self.fieldValue.font = VDTFont(VDTTextRowTitle);
     self.stateIcon = [UIImageView new];
     self.stateIcon.contentMode = UIViewContentModeScaleAspectFit;
     self.stateIcon.isAccessibilityElement = NO;
@@ -79,11 +80,13 @@ PSSpecifier *VDTCheckFieldSpecifier(NSDictionary *field) {
     self.fieldValue.textAlignment = vertical ? NSTextAlignmentNatural : (rtl ? NSTextAlignmentLeft : NSTextAlignmentRight);
 }
 - (void)updateFonts {
-    self.fieldLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+    // Body font for every value, including numbers, PIDs, tokens and paths:
+    // no monospaced design. Long identifiers still wrap per character.
     BOOL code = [@[@"checkedTarget", @"rawReadback", @"instance"] containsObject:self.fieldIdentifier ?: @""];
-    self.fieldValue.font = code ? [[UIFontMetrics metricsForTextStyle:UIFontTextStyleBody]
-        scaledFontForFont:[UIFont monospacedSystemFontOfSize:14 weight:UIFontWeightRegular]]
-        : [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    // One label size in both axes, so measuring never flips the layout back.
+    self.fieldLabel.font = VDTFont(VDTTextRowValue);
+    self.fieldLabel.textColor = VDTColorSecondary();
+    self.fieldValue.font = VDTFont(VDTTextRowTitle);
     self.fieldValue.lineBreakMode = code ? NSLineBreakByCharWrapping : NSLineBreakByWordWrapping;
 }
 - (void)updateField:(PSSpecifier *)specifier {

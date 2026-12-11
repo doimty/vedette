@@ -414,6 +414,12 @@ static void restoreAllMonitors(){
         vdt_apply_targets(vdt_resolve_targets(restoreConfigs, vdt_resource_rules_from_prefs(getTempPrefs())));
         [tracked_process_instances() removeAllObjects];
         [managed_process_targets() removeAllObjects];
+        // CPU stays restored until the saved settings change again. Package
+        // removal (vedette-nicectl cpu-restore-for-removal) requests this and
+        // the process is killed afterwards; a launch in between must not pick
+        // the limits back up from the old in-memory snapshot. Reset has
+        // already reloaded an empty configuration, so nothing is lost there.
+        normalized_configs_snapshot = @[];
         invalidate_resource_retry_sync();
         NSDictionary *resourcePrefs = VDTResourceReadPreferences();
         vdt_resource_reload(resourcePrefs);
@@ -422,6 +428,8 @@ static void restoreAllMonitors(){
             vdt_resource_rules_from_prefs(resourcePrefs), &scanComplete, &scanError);
         apply_resource_targets_sync(resourceTargets, YES, scanComplete, scanError);
 
+        // Removing the snapshot is also the acknowledgement vedette-nicectl
+        // waits for during package removal.
         [[NSFileManager defaultManager] removeItemAtPath:PREFS_PATH_TMP error:nil];
     });
 }

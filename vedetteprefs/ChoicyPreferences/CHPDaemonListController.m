@@ -26,6 +26,7 @@
 #import "../VDTListPresentation.h"
 #import "../VDTLocalization.h"
 #import "../VDTStyle.h"
+#import "../VDTChipView.h"
 
 @interface PSListController()
 - (id)controllerForSpecifier:(PSSpecifier*)specifier;
@@ -146,7 +147,9 @@
 				[specifier setProperty:@YES forKey:@"enabled"];
 				// Same grey gear tile as the root page's Daemons row; daemons
 				// have no app icon, so every list row keeps an icon.
-				[specifier setProperty:VDTIconTile(@"gearshape.2.fill", UIColor.systemGrayColor) forKey:@"iconImage"];
+				BOOL springBoard = [[info displayName] isEqualToString:@"SpringBoard"];
+				[specifier setProperty:VDTTile(springBoard ? @"house.fill" : @"gearshape.2.fill", VDTToneAccent, VDTTileSide)
+					forKey:@"iconImage"];
 				// Keep the original basename identity, including Apple daemons.
 				[specifier setProperty:[info displayName] forKey:@"daemonName"];
 				[specifier setProperty:info forKey:@"daemonInfo"];
@@ -178,10 +181,24 @@
 	return retry;
 }
 
+// The status is drawn as a chip in cellForRow; the native value stays empty.
 - (id)previewStringForSpecifier:(PSSpecifier*)specifier
 {
-	return VDTListConfigurationEnabled([specifier propertyForKey:@"daemonName"], VDTConfigTypeDaemon, nil)
-		? VDTLoc(self.class, @"On") : @"";
+	(void)specifier;
+	return @"";
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
+{
+	UITableViewCell *cell = [super tableView:tableView cellForRowAtIndexPath:indexPath];
+	PSSpecifier *specifier = [self specifierAtIndexPath:indexPath];
+	NSString *name = [specifier propertyForKey:@"daemonName"];
+	if (name.length) {
+		NSDictionary *prefs = [specifier propertyForKey:@"vdtListPrefsSnapshot"];
+		BOOL on = VDTListConfigurationEnabled(name, VDTConfigTypeDaemon, [prefs isKindOfClass:NSDictionary.class] ? prefs : nil);
+		VDTApplyChipAccessory(cell, on ? VDTLoc(self.class, @"On") : nil, VDTToneAccent, YES);
+	}
+	return cell;
 }
 
 - (void)reloadValueOfSelectedSpecifier

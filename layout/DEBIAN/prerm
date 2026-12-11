@@ -16,6 +16,8 @@ case "${1:-}" in
             else
                 "$ctl" resource-restore-for-removal || echo "Vedette: resource restoration failed (errno=$?); records retained until process exit/reboot or reinstall." >&2
                 "$ctl" restore-for-removal || continue_after_nice_failure "$?"
+                # CPU last: nice and resources are already paused at this point.
+                "$ctl" cpu-restore-for-removal || echo "Vedette: CPU restoration not acknowledged (errno=$?); limits clear when each process exits." >&2
             fi
         fi
         ;;

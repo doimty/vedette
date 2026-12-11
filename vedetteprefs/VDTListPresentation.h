@@ -15,6 +15,10 @@ BOOL VDTListConfigurationEnabled(NSString *identifier, VDTConfigType type, NSDic
 // Localization key only; distinguishes CPU inheritance from independent rules.
 NSString *VDTListExtensionSubtitleKey(NSString *identifier, NSDictionary *prefs);
 
+// Number of distinct identifiers of this type with at least one saved switch
+// on (same predicate as VDTListConfigurationEnabled). Saved state only.
+NSUInteger VDTListEnabledRuleCount(VDTConfigType type, NSDictionary *prefs);
+
 // Does not modify the source array (in particular AltList's _allSpecifiers cache).
 // A nil predicate means the source has already been filtered by AltList.
 NSMutableArray<PSSpecifier *> *VDTGroupedListSpecifiers(

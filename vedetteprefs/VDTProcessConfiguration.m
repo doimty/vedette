@@ -7,15 +7,19 @@
 #import "VDTApplicationListSubcontrollerController.h"
 #import "../VDTShared.h"
 #import "../VDTResourceShared.h"
+#import "../VDTNiceShared.h"
 #import "ChoicyPreferences/CHPDaemonListController.h"
 #import "VDTLocalization.h"
 #import "VDTStyle.h"
+#import "VDTChipView.h"
+#import "VDTNavChrome.h"
 #import "VDTHeaderCell.h"
 #import "VDTActionListController.h"
 #import "VDTNicePreferences.h"
 #import "VDTCheckResultsPreferences.h"
 #import "VDTExtensionListController.h"
 #import <CoreFoundation/CoreFoundation.h>
+#import <QuartzCore/QuartzCore.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -47,6 +51,9 @@ static NSNumber *VDTResourceRuleInteger(id value, int32_t minimum) {
     NSUInteger index = 0;
     unichar first = [text characterAtIndex:0];
     BOOL negative = first == '-';
+    // A non-negative domain never accepts a sign that could wrap the limit
+    // below (-(int64)minimum would become 2^64 - 1 for minimum >= 0).
+    if (negative && minimum >= 0) return nil;
     if (negative || first == '+') index++;
     if (index == text.length) return nil;
     uint64_t magnitude = 0;
@@ -77,11 +84,21 @@ static NSNumber *VDTResourceRuleInput(id value, id key, id section) {
 }
 // END resource rule input validation.
 
+static BOOL VDTStrictSwitchOn(id value) {
+    return [value isKindOfClass:NSNumber.class] && CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID()
+        && [value boolValue];
+}
+
+static BOOL VDTLegacySwitchOn(id value) {
+    return ([value isKindOfClass:NSNumber.class] || [value isKindOfClass:NSString.class]) && [value boolValue];
+}
+
 // Implemented privately by Preferences; declared in categories on the
 // superclasses so the compiler does not expect this file to define them.
 @interface PSListController (VDTPrivateDisclosure)
 - (void)insertContiguousSpecifiers:(NSArray *)specifiers afterSpecifier:(PSSpecifier *)specifier animated:(BOOL)animated;
 - (void)removeContiguousSpecifiers:(NSArray *)specifiers animated:(BOOL)animated;
+- (NSIndexPath *)indexPathForSpecifier:(PSSpecifier *)specifier;
 @end
 
 @interface PSViewController (VDTPrivatePush)
@@ -90,6 +107,55 @@ static NSNumber *VDTResourceRuleInput(id value, id key, id section) {
 
 @interface PSSpecifier (VDTPrivateGetter)
 - (id)performGetter;
+@end
+
+// One help topic as a card: title (card title) and body (13 pt secondary).
+@interface VDTHelpTopicCell : PSTableCell
+@end
+
+@implementation VDTHelpTopicCell {
+    UILabel *_title;
+    UILabel *_body;
+}
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)identifier specifier:(PSSpecifier *)specifier {
+    self = [super initWithStyle:style reuseIdentifier:identifier specifier:specifier];
+    if (!self) return nil;
+    self.selectionStyle = UITableViewCellSelectionStyleNone;
+    self.textLabel.hidden = YES;
+    self.detailTextLabel.hidden = YES;
+    _title = [UILabel new];
+    _title.font = VDTFont(VDTTextCardTitle);
+    _title.textColor = VDTColorText();
+    _title.numberOfLines = 0;
+    _title.adjustsFontForContentSizeCategory = YES;
+    _title.accessibilityTraits = UIAccessibilityTraitHeader;
+    _body = [UILabel new];
+    _body.font = VDTFont(VDTTextFooter);
+    _body.textColor = VDTColorSecondary();
+    _body.numberOfLines = 0;
+    _body.adjustsFontForContentSizeCategory = YES;
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[_title, _body]];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.spacing = 6;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.contentView addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:16],
+        [stack.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-16],
+        [stack.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:16],
+        [stack.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-16]
+    ]];
+    [self updateTopic:specifier];
+    return self;
+}
+- (void)updateTopic:(PSSpecifier *)specifier {
+    _title.text = [specifier propertyForKey:@"vdtTopicTitle"];
+    _body.text = [specifier propertyForKey:@"vdtTopicBody"];
+}
+- (void)refreshCellContentsWithSpecifier:(PSSpecifier *)specifier {
+    [super refreshCellContentsWithSpecifier:specifier];
+    [self updateTopic:specifier];
+}
 @end
 
 // Full explanations moved out of the rule page footers. Read-only text.
@@ -117,10 +183,14 @@ static NSNumber *VDTResourceRuleInput(id value, id key, id section) {
         [topics addObject:@[VDTLoc(self.class, @"Memory"), VDTLoc(self.class, @"Saved memory rules apply when this switch is on. 0 restores the recorded value; -1 on both sides removes the per-process limit; positive pairs are hard MiB limits. Mixed modes are not supported.")]];
         [topics addObject:@[VDTLoc(self.class, @"Reclaim priority"), VDTLoc(self.class, @"Saved reclaim-priority rules apply when this switch is on. 0 = idle; disabling restores recorded values. Reserved and special bands are not applied. Observed effective priority may differ. High priority does not prevent memory-limit termination.")]];
         for (NSArray *topic in topics) {
-            PSSpecifier *group = [PSSpecifier preferenceSpecifierNamed:topic[0] target:nil set:nil get:nil
-                detail:nil cell:PSGroupCell edit:nil];
-            [group setProperty:topic[1] forKey:@"footerText"];
-            [items addObject:group];
+            [items addObject:[PSSpecifier emptyGroupSpecifier]];
+            PSSpecifier *card = [PSSpecifier preferenceSpecifierNamed:topic[0] target:nil set:nil get:nil
+                detail:nil cell:PSStaticTextCell edit:nil];
+            [card setProperty:VDTHelpTopicCell.class forKey:@"cellClass"];
+            [card setProperty:topic[0] forKey:@"vdtTopicTitle"];
+            [card setProperty:topic[1] forKey:@"vdtTopicBody"];
+            [card setProperty:@YES forKey:@"vdtAutoHeight"];
+            [items addObject:card];
         }
         _specifiers = items;
     }
@@ -134,6 +204,28 @@ static NSNumber *VDTResourceRuleInput(id value, id key, id section) {
     self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
     VDTStyleTable(self.table);
 }
+
+- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if ([[[self specifierAtIndexPath:indexPath] propertyForKey:@"vdtAutoHeight"] boolValue])
+        return UITableViewAutomaticDimension;
+    return [super tableView:tableView heightForRowAtIndexPath:indexPath];
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *cell = [super tableView:tableView cellForRowAtIndexPath:indexPath];
+    VDTStyleGroupedCell(cell, tableView, indexPath);
+    return cell;
+}
+
+VDT_STYLED_TABLE_HOOKS(VDTRuleHelpController)
+@end
+
+@interface VDTProcessConfiguration () {
+    PSSpecifier *_headerSpecifier;
+    PSSpecifier *_policySpecifier;
+    PSSpecifier *_percentageSpecifier;
+    VDTNavChrome *_chrome;
+}
 @end
 
 @implementation VDTProcessConfiguration
@@ -142,16 +234,21 @@ static NSNumber *VDTResourceRuleInput(id value, id key, id section) {
     return [[[self specifier] propertyForKey:@"vdtAdvancedPage"] boolValue];
 }
 
+- (NSString *)vdtDisplayName {
+    NSString *name = self.specifier.name;
+    return name.length ? name : ([self validIdentifier] ?: @"");
+}
+
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = [self vdtIsAdvancedPage] ? VDTLoc(self.class, @"Advanced") : VDTLoc(self.class, @"Process rule");
     self.view.tintColor = VDTAccentColor();
     self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
     VDTStyleTable(self.table);
-    UIBarButtonItem *help = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"info.circle"]
-        style:UIBarButtonItemStylePlain target:self action:@selector(vdtShowHelp)];
-    help.accessibilityLabel = VDTLoc(self.class, @"About these settings");
-    self.navigationItem.rightBarButtonItem = help;
+    self.navigationItem.rightBarButtonItem = [VDTCircleButton barItemWithSymbol:@"info"
+        accessibilityLabel:VDTLoc(self.class, @"About these settings") target:self action:@selector(vdtShowHelp)];
+    // The process name fades in once the centred header has scrolled away.
+    if (![self vdtIsAdvancedPage]) _chrome = [[VDTNavChrome alloc] initWithController:self title:[self vdtDisplayName]];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -160,6 +257,15 @@ static NSNumber *VDTResourceRuleInput(id value, id key, id section) {
     // The Advanced sub-page may have changed the summary shown on its link.
     if (_advancedLinkSpecifier && [_specifiers containsObject:_advancedLinkSpecifier])
         [self reloadSpecifier:_advancedLinkSpecifier animated:NO];
+    [self vdtRefreshHeader];
+}
+
+- (void)scrollViewDidScroll:(UIScrollView *)scrollView {
+    if ([PSListController instancesRespondToSelector:_cmd]) [super scrollViewDidScroll:scrollView];
+    if (!_chrome) return;
+    NSIndexPath *indexPath = _headerSpecifier ? [self indexPathForSpecifier:_headerSpecifier] : nil;
+    CGFloat maxY = indexPath ? CGRectGetMaxY([self.table rectForRowAtIndexPath:indexPath]) : -1;
+    [_chrome updateWithScrollView:scrollView headerMaxY:maxY];
 }
 
 - (void)vdtShowHelp {
@@ -175,7 +281,8 @@ static NSNumber *VDTResourceRuleInput(id value, id key, id section) {
     if ([[specifier propertyForKey:@"vdtHeader"] boolValue] ||
         [[specifier propertyForKey:@"vdtCheckResult"] boolValue])
         return UITableViewAutomaticDimension;
-    return [super tableView:tableView heightForRowAtIndexPath:indexPath];
+    CGFloat height = [super tableView:tableView heightForRowAtIndexPath:indexPath];
+    return height > 0 && height < VDTRowMinHeight ? VDTRowMinHeight : height;
 }
 
 - (void)traitCollectionDidChange:(UITraitCollection *)previous {
@@ -194,26 +301,47 @@ static UITextField *VDTFindTextField(UIView *view) {
     return nil;
 }
 
-- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    // PSListController may omit optional willDisplayCell on iOS 15.
-    UITableViewCell *cell = [super tableView:tableView cellForRowAtIndexPath:indexPath];
-    VDTStyleCell(cell);
+// Memory + reclaim summary for the Advanced link: a chip, never plain text.
+- (void)vdtApplyAdvancedChipToCell:(UITableViewCell *)cell {
+    BOOL memory = VDTStrictSwitchOn(valueForProcessResourceRuleKey([self validIdentifier], @"enabled", @NO,
+        [self configurationType], @"memoryRules"));
+    BOOL reclaim = VDTStrictSwitchOn(valueForProcessResourceRuleKey([self validIdentifier], @"enabled", @NO,
+        [self configurationType], @"jetsamRules"));
+    NSString *text = memory && reclaim ? VDTLoc(self.class, @"Memory · Reclaim")
+        : memory ? VDTLoc(self.class, @"Memory") : reclaim ? VDTLoc(self.class, @"Reclaim short") : VDTLoc(self.class, @"Off");
+    VDTApplyChipAccessory(cell, text, (memory || reclaim) ? VDTToneAccent : VDTToneNeutral, YES);
+}
+
+- (void)vdtDecorateCell:(UITableViewCell *)cell atIndexPath:(NSIndexPath *)indexPath tableView:(UITableView *)tableView {
+    VDTStyleGroupedCell(cell, tableView, indexPath);
     PSSpecifier *specifier = [self specifierAtIndexPath:indexPath];
-    // Destructive rows (follow-app buttons remove a saved override) render
-    // red, like Reset on the root page.
-    if ([[specifier propertyForKey:@"vdtDestructive"] boolValue])
-        cell.textLabel.textColor = UIColor.systemRedColor;
+    id enabled = [specifier propertyForKey:@"enabled"];
+    BOOL active = !enabled || [enabled boolValue];
+    // Follow-app buttons remove a saved override: danger while available,
+    // tertiary text with a muted tile when there is nothing to remove.
+    if ([[specifier propertyForKey:@"vdtDestructive"] boolValue]) {
+        UIImage *tile = VDTTile(@"arrow.uturn.backward", active ? VDTToneDanger : VDTToneMuted, VDTTileSide);
+        [specifier setProperty:tile forKey:@"iconImage"];
+        cell.imageView.image = tile;
+        cell.textLabel.textColor = active ? VDTToneColor(VDTToneDanger) : VDTColorTertiary();
+    } else if (!active) {
+        cell.textLabel.textColor = VDTColorTertiary();
+    }
+    if (specifier == _advancedLinkSpecifier) [self vdtApplyAdvancedChipToCell:cell];
     if (specifier.cellType == PSEditTextCell) {
         // Values sit on the right like Settings, followed by their unit.
         UITextField *field = VDTFindTextField(cell.contentView);
         NSString *unit = [specifier propertyForKey:@"vdtUnit"];
         field.textAlignment = NSTextAlignmentRight;
+        field.font = VDTFont(VDTTextInput);
+        field.adjustsFontForContentSizeCategory = YES;
+        field.textColor = active ? VDTColorText() : VDTColorTertiary();
         if (unit.length) {
             UILabel *suffix = [field.rightView isKindOfClass:UILabel.class] ? (UILabel *)field.rightView : [UILabel new];
             suffix.text = [@" " stringByAppendingString:unit];
-            suffix.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+            suffix.font = VDTFont(VDTTextRowValue);
             suffix.adjustsFontForContentSizeCategory = YES;
-            suffix.textColor = UIColor.secondaryLabelColor;
+            suffix.textColor = VDTColorSecondary();
             [suffix sizeToFit];
             field.rightView = suffix;
             field.rightViewMode = UITextFieldViewModeAlways;
@@ -221,7 +349,28 @@ static UITextField *VDTFindTextField(UIView *view) {
             field.rightView = nil;
         }
     }
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    // PSListController may omit optional willDisplayCell on iOS 15.
+    UITableViewCell *cell = [super tableView:tableView cellForRowAtIndexPath:indexPath];
+    [self vdtDecorateCell:cell atIndexPath:indexPath tableView:tableView];
     return cell;
+}
+
+- (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath {
+    if ([PSListController instancesRespondToSelector:_cmd]) [super tableView:tableView willDisplayCell:cell forRowAtIndexPath:indexPath];
+    [self vdtDecorateCell:cell atIndexPath:indexPath tableView:tableView];
+}
+
+- (void)tableView:(UITableView *)tableView willDisplayHeaderView:(UIView *)view forSection:(NSInteger)section {
+    if ([PSListController instancesRespondToSelector:_cmd]) [super tableView:tableView willDisplayHeaderView:view forSection:section];
+    VDTStyleSectionHeaderView(view);
+}
+
+- (void)tableView:(UITableView *)tableView willDisplayFooterView:(UIView *)view forSection:(NSInteger)section {
+    if ([PSListController instancesRespondToSelector:_cmd]) [super tableView:tableView willDisplayFooterView:view forSection:section];
+    VDTStyleSectionFooterView(view);
 }
 
 // Progressive disclosure: a switch carries the parameter rows it governs in
@@ -243,8 +392,18 @@ static UITextField *VDTFindTextField(UIView *view) {
     if (!rows.count || !_specifiers || ![_specifiers containsObject:toggle]) return;
     BOOL shown = [_specifiers containsObject:rows.firstObject];
     BOOL on = [self vdtToggleIsOn:toggle];
-    if (on && !shown) [self insertContiguousSpecifiers:rows afterSpecifier:toggle animated:YES];
-    else if (!on && shown) [self removeContiguousSpecifiers:rows animated:YES];
+    if (on == shown) return;
+    // Rows that used to be first/last in their card are not reconfigured by
+    // the insertion; recompute every visible card once the update settles.
+    __weak typeof(self) weakSelf = self;
+    [CATransaction begin];
+    [CATransaction setCompletionBlock:^{
+        VDTProcessConfiguration *strongSelf = weakSelf;
+        if (strongSelf.isViewLoaded) VDTRefreshGroupCards(strongSelf.table);
+    }];
+    if (on) [self insertContiguousSpecifiers:rows afterSpecifier:toggle animated:YES];
+    else [self removeContiguousSpecifiers:rows animated:YES];
+    [CATransaction commit];
 }
 
 - (void)reloadSpecifier:(PSSpecifier *)specifier animated:(BOOL)animated {
@@ -254,19 +413,21 @@ static UITextField *VDTFindTextField(UIView *view) {
 }
 
 
--(void)presentConsentPromptForProcess:(NSString *)process block:(void (^)())understoodBlock{
+-(void)presentConsentPromptForProcess:(NSString *)process block:(void (^)(void))understoodBlock{
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:VDTLoc(self.class, @"Essential process") message:[NSString stringWithFormat:VDTLoc(self.class, @"%@ is one of the essential processes for iOS to function properly, if it were to be throttled or terminated, your system might crash. Proceed?"), process] preferredStyle:UIAlertControllerStyleAlert];
     UIAlertAction *yesAction = [UIAlertAction actionWithTitle:VDTLoc(self.class, @"I Understand") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
+        (void)action;
         understoodBlock();
     }];
-    
+
     UIAlertAction *noAction = [UIAlertAction actionWithTitle:VDTLoc(self.class, @"Cancel") style:UIAlertActionStyleCancel handler:^(UIAlertAction *action){
-        [self reloadSpecifier:_enabledSpecifier animated:YES];
+        (void)action;
+        [self reloadSpecifier:self->_enabledSpecifier animated:YES];
     }];
-    
+
     [alert addAction:yesAction];
     [alert addAction:noAction];
-    
+
     [self presentViewController:alert animated:YES completion:nil];
 }
 
@@ -294,6 +455,22 @@ static UITextField *VDTFindTextField(UIView *view) {
     return [[[self specifier] propertyForKey:@"configurationType"] unsignedLongValue];
 }
 
+// CPU limits are never applied to the Settings app (it hosts this page), to
+// launchd or to runningboardd (the tweak's own host). The runtime refuses
+// these targets too; the page shows them as locked instead of pretending.
+- (BOOL)vdtCPULocked {
+    NSString *identifier = [self validIdentifier];
+    VDTConfigType type = [self configurationType];
+    if (type == VDTConfigTypeApp) return [identifier isEqualToString:@"com.apple.Preferences"];
+    if (type == VDTConfigTypeDaemon) return [@[@"runningboardd", @"launchd"] containsObject:identifier ?: @""];
+    return NO;
+}
+
+- (BOOL)vdtIsCriticalProcess {
+    NSString *identifier = [self validIdentifier] ?: @"";
+    return [self shouldAskForConsent:identifier] || [identifier isEqualToString:@"runningboardd"];
+}
+
 - (NSString *)vdtNiceIdentifier { return [self validIdentifier]; }
 - (VDTConfigType)vdtNiceConfigurationType { return [self configurationType]; }
 
@@ -310,12 +487,73 @@ static UITextField *VDTFindTextField(UIView *view) {
 - (void)vdtNiceCheckDidRefresh { [_checkResults niceResultDidChange]; }
 - (void)vdtRefreshCheckResults { [_checkResults refreshDisplay]; }
 
+#pragma mark - Header
+
+// Saved-state chips only: which mechanisms have their switch on, plus
+// critical/follow badges. Never a live "applied" claim.
+- (NSArray<NSDictionary *> *)vdtHeaderChips {
+    NSString *identifier = [self validIdentifier];
+    VDTConfigType type = [self configurationType];
+    if (!identifier.length) return @[];
+    NSDictionary *prefs = getPrefs();
+    NSMutableArray<NSString *> *enabled = [NSMutableArray array];
+    if (VDTLegacySwitchOn(valueForProcessConfigKeyWithPrefs(identifier, @"enabled", nil, type, prefs)) && ![self vdtCPULocked])
+        [enabled addObject:@"CPU"];
+    if (VDTStrictSwitchOn(valueForProcessConfigKeyWithPrefs(identifier, VDT_NICE_ENABLED_KEY, nil, type, prefs)))
+        [enabled addObject:@"nice"];
+    if (VDTStrictSwitchOn(valueForProcessResourceRuleKeyWithPrefs(identifier, @"enabled", nil, type, @"memoryRules", prefs)))
+        [enabled addObject:VDTLoc(self.class, @"Memory")];
+    if (VDTStrictSwitchOn(valueForProcessResourceRuleKeyWithPrefs(identifier, @"enabled", nil, type, @"jetsamRules", prefs)))
+        [enabled addObject:VDTLoc(self.class, @"Reclaim short")];
+    NSMutableArray *chips = [NSMutableArray array];
+    if (enabled.count) {
+        NSString *list = [enabled componentsJoinedByString:VDTLoc(self.class, @"list.separator")];
+        [chips addObject:@{@"text": [NSString stringWithFormat:VDTLoc(self.class, @"Enabled · %@"), list],
+            @"tone": @(VDTToneAccent), @"dot": @YES}];
+    } else {
+        [chips addObject:@{@"text": VDTLoc(self.class, @"Not enabled"), @"tone": @(VDTToneNeutral), @"dot": @YES}];
+    }
+    if ([self vdtCPULocked])
+        [chips addObject:@{@"text": VDTLoc(self.class, @"CPU protected"), @"tone": @(VDTToneNeutral), @"dot": @NO}];
+    else if ([self vdtIsCriticalProcess])
+        [chips addObject:@{@"text": VDTLoc(self.class, @"Critical process"), @"tone": @(VDTToneWarning), @"dot": @NO}];
+    if (type == VDTConfigTypeExtension &&
+        !VDTHasProcessConfig(identifier, type, prefs) && !VDTNiceHasIndependentRule(identifier, type, prefs) &&
+        !VDTHasProcessResourceRule(identifier, type, @"memoryRules", prefs) &&
+        !VDTHasProcessResourceRule(identifier, type, @"jetsamRules", prefs))
+        [chips addObject:@{@"text": VDTLoc(self.class, @"Follows app"), @"tone": @(VDTToneNeutral), @"dot": @NO}];
+    return chips;
+}
+
+- (PSSpecifier *)vdtBuildHeaderSpecifier {
+    NSString *identifier = [self validIdentifier];
+    VDTConfigType type = [self configurationType];
+    NSString *symbol = @"gearshape.2.fill";
+    if (type == VDTConfigTypeDaemon && [identifier isEqualToString:@"SpringBoard"]) symbol = @"house.fill";
+    else if (type == VDTConfigTypeExtension) symbol = @"puzzlepiece.extension.fill";
+    else if (type == VDTConfigTypeApp) symbol = @"app.fill";
+    PSSpecifier *header = VDTHeaderSpecifier([self vdtDisplayName], identifier, symbol);
+    NSString *iconOwner = type == VDTConfigTypeApp ? identifier
+        : type == VDTConfigTypeExtension ? [[self specifier] propertyForKey:@"containingAppIdentifier"] : nil;
+    if ([iconOwner isKindOfClass:NSString.class] && iconOwner.length)
+        [header setProperty:iconOwner forKey:@"headerIconBundleIdentifier"];
+    [header setProperty:[self vdtHeaderChips] forKey:@"headerChips"];
+    return header;
+}
+
+- (void)vdtRefreshHeader {
+    if (!_headerSpecifier) return;
+    [_headerSpecifier setProperty:[self vdtHeaderChips] forKey:@"headerChips"];
+    if (self.isViewLoaded && [_specifiers containsObject:_headerSpecifier])
+        [self reloadSpecifier:_headerSpecifier animated:NO];
+}
+
 - (NSArray *)specifiers {
     if (!_specifiers) {
         NSMutableArray *rootSpecifiers = [[NSMutableArray alloc] init];
-        
+
         NSString *validIdentifier = [self validIdentifier];
-        BOOL isPreferencesApp = [validIdentifier isEqualToString:@"com.apple.Preferences"];
+        BOOL cpuLocked = [self vdtCPULocked];
         // Memory and reclaim priority live on an Advanced sub-page: this same
         // controller and store, flagged on the pushed specifier. A flat page
         // (host fixtures only) keeps every row of both pages visible at once.
@@ -327,77 +565,14 @@ static UITextField *VDTFindTextField(UIView *view) {
             _specifiers = advanced;
             return _specifiers;
         }
-        
-        //Enabled
-        PSSpecifier *monitorEnabledGroupSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Rule") target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
-        [monitorEnabledGroupSpec setProperty:VDTLoc(self.class, @"Takes effect only while Vedette is on and the values are valid.") forKey:@"footerText"];
-        [rootSpecifiers addObject:monitorEnabledGroupSpec];
-        [rootSpecifiers addObject:VDTHeaderSpecifier(self.specifier.name ?: validIdentifier,
-            validIdentifier, [self configurationType] == VDTConfigTypeExtension ? @"puzzlepiece.extension" :
-                ([self configurationType] == VDTConfigTypeApp ? @"app" : @"gearshape.2"))];
-    
-        PSSpecifier *monitorEnabledSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Enable CPU limits") target:self set:@selector(setProcessConfigValue:specifier:) get:@selector(readProcessConfigValue:) detail:nil cell:PSSwitchCell edit:nil];
-        [monitorEnabledSpec setProperty:VDTLoc(self.class, @"Enable CPU limits") forKey:@"label"];
-        [monitorEnabledSpec setProperty:@"enabled" forKey:@"key"];
-        [monitorEnabledSpec setProperty:@NO forKey:@"default"];
-        [monitorEnabledSpec setProperty:(isPreferencesApp?@NO:@YES) forKey:@"enabled"];
-        [monitorEnabledSpec setProperty:VEDETTE_IDENTIFIER forKey:@"defaults"];
-        [monitorEnabledSpec setProperty:PREFS_CHANGED_NN forKey:@"PostNotification"];
-        _enabledSpecifier = monitorEnabledSpec;
-        [rootSpecifiers addObject:monitorEnabledSpec];
 
-        //Violation Policy
-        PSSpecifier *violationPolicyGroupSpec = [PSSpecifier preferenceSpecifierNamed:@"" target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
-        [violationPolicyGroupSpec setProperty:VDTLoc(self.class, @"Terminate ends the process; Throttle limits its CPU time.") forKey:@"footerText"];
-        [rootSpecifiers addObject:violationPolicyGroupSpec];
+        // Centred header: icon, name, identifier, saved-state chips.
+        [rootSpecifiers addObject:[PSSpecifier emptyGroupSpecifier]];
+        _headerSpecifier = [self vdtBuildHeaderSpecifier];
+        [rootSpecifiers addObject:_headerSpecifier];
 
-        PSSpecifier *violationPolicySelectionSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Action") target:self set:@selector(setProcessConfigValue:specifier:) get:@selector(readProcessConfigValue:) detail:[VDTActionListController class] cell:PSLinkListCell edit:nil];
-        [violationPolicySelectionSpec setValues:@[@(VDTViolationPolicyMonitorAndTerminate), @(VDTViolationPolicyThrottle)] titles:@[VDTLoc(self.class, @"Terminate"), VDTLoc(self.class, @"Throttle")]];
-        [violationPolicySelectionSpec setProperty:@(VDTViolationPolicyMonitorAndTerminate) forKey:@"default"];
-        [violationPolicySelectionSpec setProperty:@"violationPolicy" forKey:@"key"];
-        [violationPolicySelectionSpec setProperty:VEDETTE_IDENTIFIER forKey:@"defaults"];
-        [violationPolicySelectionSpec setProperty:PREFS_CHANGED_NN forKey:@"PostNotification"];
-        [rootSpecifiers addObject:violationPolicySelectionSpec];
-        
-        //CPU Usage Percentage
-        PSSpecifier *maxCPUUsageGroupSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Limits") target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
-        [maxCPUUsageGroupSpec setProperty:VDTLoc(self.class, @"Terminate: 1–100%, Throttle: 1–255%; the interval applies to Terminate only.") forKey:@"footerText"];
-        [rootSpecifiers addObject:maxCPUUsageGroupSpec];
-        
-        PSTextFieldSpecifier* maxCPUUsageSpec = [PSTextFieldSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"CPU limit") target:self set:@selector(setProcessConfigValue:specifier:) get:@selector(readProcessConfigValue:) detail:nil cell:PSEditTextCell edit:nil];
-        [maxCPUUsageSpec setKeyboardType:UIKeyboardTypeNumberPad autoCaps:UITextAutocapitalizationTypeNone autoCorrection:UITextAutocorrectionTypeNo];
-        [maxCPUUsageSpec setProperty:(isPreferencesApp?@NO:@YES) forKey:@"enabled"];
-        [maxCPUUsageSpec setPlaceholder:@"80"];
-        [maxCPUUsageSpec setProperty:@"percentage" forKey:@"key"];
-        [maxCPUUsageSpec setProperty:VDTLoc(self.class, @"CPU limit") forKey:@"label"];
-        [maxCPUUsageSpec setProperty:@"%" forKey:@"vdtUnit"];
-        [maxCPUUsageSpec setProperty:PREFS_CHANGED_NN forKey:@"PostNotification"];
-        [maxCPUUsageSpec setProperty:VEDETTE_IDENTIFIER forKey:@"defaults"];
-        [rootSpecifiers addObject:maxCPUUsageSpec];
-        
-        //Interval
-        PSTextFieldSpecifier* intervalSpec = [PSTextFieldSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Interval") target:self set:@selector(setProcessConfigValue:specifier:) get:@selector(readProcessConfigValue:) detail:nil cell:PSEditTextCell edit:nil];
-        [intervalSpec setKeyboardType:UIKeyboardTypeNumberPad autoCaps:UITextAutocapitalizationTypeNone autoCorrection:UITextAutocorrectionTypeNo];
-        [intervalSpec setProperty:(isPreferencesApp?@NO:@YES) forKey:@"enabled"];
-        [intervalSpec setPlaceholder:@"120"];
-        [intervalSpec setProperty:@"interval" forKey:@"key"];
-        [intervalSpec setProperty:VDTLoc(self.class, @"Interval") forKey:@"label"];
-        [intervalSpec setProperty:VDTLoc(self.class, @"sec") forKey:@"vdtUnit"];
-        [intervalSpec setProperty:PREFS_CHANGED_NN forKey:@"PostNotification"];
-        [intervalSpec setProperty:VEDETTE_IDENTIFIER forKey:@"defaults"];
-        _intervalSpecifier = intervalSpec;
-        [rootSpecifiers addObject:intervalSpec];
-        [monitorEnabledSpec setProperty:@[violationPolicyGroupSpec, violationPolicySelectionSpec,
-            maxCPUUsageGroupSpec, maxCPUUsageSpec, intervalSpec] forKey:@"vdtDisclosureRows"];
-
-        // Keep the nice controls independent from the legacy CPU rule editor.
-        if ([self configurationType] == VDTConfigTypeApp || [self configurationType] == VDTConfigTypeDaemon ||
-            [self configurationType] == VDTConfigTypeExtension) {
-            [rootSpecifiers addObjectsFromArray:[[self vdtNicePreferences] specifiers]];
-        }
         if ([self configurationType] == VDTConfigTypeExtension) {
-            // Same shape as the nice and resource follow sections: the group
-            // name states the current state, the footer explains following.
+            // The group name states the current state, the footer explains following.
             BOOL cpuOwn = VDTHasProcessConfig(validIdentifier, VDTConfigTypeExtension, nil);
             PSSpecifier *inheritanceGroup = [PSSpecifier preferenceSpecifierNamed:
                 VDTLoc(self.class, cpuOwn ? @"Independent CPU rule" : @"CPU follows containing app")
@@ -409,7 +584,74 @@ static UITextField *VDTFindTextField(UIView *view) {
                 target:self set:nil get:nil detail:nil cell:PSButtonCell edit:nil];
             [inheritance setButtonAction:@selector(confirmFollowContainingApp)];
             [inheritance setProperty:@YES forKey:@"vdtDestructive"];
+            [inheritance setProperty:@(cpuOwn) forKey:@"enabled"];
             [rootSpecifiers addObject:inheritance];
+        }
+
+        // CPU limits
+        PSSpecifier *monitorEnabledGroupSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"CPU limits") target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
+        [monitorEnabledGroupSpec setProperty:cpuLocked
+            ? VDTLoc(self.class, @"Vedette never changes CPU limits for this process.")
+            : VDTLoc(self.class, @"Takes effect only while Vedette is on and the values are valid.") forKey:@"footerText"];
+        [rootSpecifiers addObject:monitorEnabledGroupSpec];
+
+        PSSpecifier *monitorEnabledSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Enable CPU limits") target:self set:@selector(setProcessConfigValue:specifier:) get:@selector(readProcessConfigValue:) detail:nil cell:PSSwitchCell edit:nil];
+        [monitorEnabledSpec setProperty:VDTLoc(self.class, @"Enable CPU limits") forKey:@"label"];
+        [monitorEnabledSpec setProperty:@"enabled" forKey:@"key"];
+        [monitorEnabledSpec setProperty:@NO forKey:@"default"];
+        [monitorEnabledSpec setProperty:@(!cpuLocked) forKey:@"enabled"];
+        [monitorEnabledSpec setProperty:VEDETTE_IDENTIFIER forKey:@"defaults"];
+        [monitorEnabledSpec setProperty:PREFS_CHANGED_NN forKey:@"PostNotification"];
+        [monitorEnabledSpec setProperty:VDTTile(@"cpu", cpuLocked ? VDTToneMuted : VDTToneAccent, VDTTileSide) forKey:@"iconImage"];
+        _enabledSpecifier = monitorEnabledSpec;
+        [rootSpecifiers addObject:monitorEnabledSpec];
+
+        // Parameters: one card right below the switch.
+        PSSpecifier *parametersGroupSpec = [PSSpecifier preferenceSpecifierNamed:@"" target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
+        [parametersGroupSpec setProperty:VDTLoc(self.class, @"Terminate: 1–100%, Throttle: 1–255%; the interval applies to Terminate only.") forKey:@"footerText"];
+        [rootSpecifiers addObject:parametersGroupSpec];
+
+        PSSpecifier *violationPolicySelectionSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Action") target:self set:@selector(setProcessConfigValue:specifier:) get:@selector(readProcessConfigValue:) detail:[VDTActionListController class] cell:PSLinkListCell edit:nil];
+        [violationPolicySelectionSpec setValues:@[@(VDTViolationPolicyMonitorAndTerminate), @(VDTViolationPolicyThrottle)] titles:@[VDTLoc(self.class, @"Terminate"), VDTLoc(self.class, @"Throttle")]];
+        [violationPolicySelectionSpec setProperty:@(VDTViolationPolicyMonitorAndTerminate) forKey:@"default"];
+        [violationPolicySelectionSpec setProperty:@"violationPolicy" forKey:@"key"];
+        [violationPolicySelectionSpec setProperty:VEDETTE_IDENTIFIER forKey:@"defaults"];
+        [violationPolicySelectionSpec setProperty:PREFS_CHANGED_NN forKey:@"PostNotification"];
+        [violationPolicySelectionSpec setProperty:@(!cpuLocked) forKey:@"enabled"];
+        _policySpecifier = violationPolicySelectionSpec;
+        [rootSpecifiers addObject:violationPolicySelectionSpec];
+
+        PSTextFieldSpecifier* maxCPUUsageSpec = [PSTextFieldSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"CPU limit") target:self set:@selector(setProcessConfigValue:specifier:) get:@selector(readProcessConfigValue:) detail:nil cell:PSEditTextCell edit:nil];
+        [maxCPUUsageSpec setKeyboardType:UIKeyboardTypeNumberPad autoCaps:UITextAutocapitalizationTypeNone autoCorrection:UITextAutocorrectionTypeNo];
+        [maxCPUUsageSpec setProperty:@(!cpuLocked) forKey:@"enabled"];
+        [maxCPUUsageSpec setPlaceholder:@"80"];
+        [maxCPUUsageSpec setProperty:@"percentage" forKey:@"key"];
+        [maxCPUUsageSpec setProperty:VDTLoc(self.class, @"CPU limit") forKey:@"label"];
+        [maxCPUUsageSpec setProperty:@"%" forKey:@"vdtUnit"];
+        [maxCPUUsageSpec setProperty:PREFS_CHANGED_NN forKey:@"PostNotification"];
+        [maxCPUUsageSpec setProperty:VEDETTE_IDENTIFIER forKey:@"defaults"];
+        _percentageSpecifier = maxCPUUsageSpec;
+        [rootSpecifiers addObject:maxCPUUsageSpec];
+
+        PSTextFieldSpecifier* intervalSpec = [PSTextFieldSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Interval") target:self set:@selector(setProcessConfigValue:specifier:) get:@selector(readProcessConfigValue:) detail:nil cell:PSEditTextCell edit:nil];
+        [intervalSpec setKeyboardType:UIKeyboardTypeNumberPad autoCaps:UITextAutocapitalizationTypeNone autoCorrection:UITextAutocorrectionTypeNo];
+        [intervalSpec setPlaceholder:@"120"];
+        [intervalSpec setProperty:@"interval" forKey:@"key"];
+        [intervalSpec setProperty:VDTLoc(self.class, @"Interval") forKey:@"label"];
+        [intervalSpec setProperty:VDTLoc(self.class, @"sec") forKey:@"vdtUnit"];
+        [intervalSpec setProperty:PREFS_CHANGED_NN forKey:@"PostNotification"];
+        [intervalSpec setProperty:VEDETTE_IDENTIFIER forKey:@"defaults"];
+        _intervalSpecifier = intervalSpec;
+        [self vdtUpdateIntervalAvailabilityForPolicy:valueForProcessConfigKey(validIdentifier, @"violationPolicy",
+            @(VDTViolationPolicyMonitorAndTerminate), [self configurationType]) reload:NO];
+        [rootSpecifiers addObject:intervalSpec];
+        [monitorEnabledSpec setProperty:@[parametersGroupSpec, violationPolicySelectionSpec,
+            maxCPUUsageSpec, intervalSpec] forKey:@"vdtDisclosureRows"];
+
+        // Keep the nice controls independent from the legacy CPU rule editor.
+        if ([self configurationType] == VDTConfigTypeApp || [self configurationType] == VDTConfigTypeDaemon ||
+            [self configurationType] == VDTConfigTypeExtension) {
+            [rootSpecifiers addObjectsFromArray:[[self vdtNicePreferences] specifiers]];
         }
 
         if (flatPage) [rootSpecifiers addObjectsFromArray:[self vdtResourceRuleSpecifiers]];
@@ -419,14 +661,14 @@ static UITextField *VDTFindTextField(UIView *view) {
 
         _specifiers = rootSpecifiers;
     }
-    
+
     return _specifiers;
 }
 
 // Memory and reclaim-priority editors (Advanced page, or the flat host page).
 - (NSArray *)vdtResourceRuleSpecifiers {
         NSMutableArray *rootSpecifiers = [NSMutableArray array];
-        BOOL isPreferencesApp = [[self validIdentifier] isEqualToString:@"com.apple.Preferences"];
+        BOOL locked = [self vdtCPULocked];
 
         //Memory rule
         PSSpecifier *memoryGroupSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Memory") target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
@@ -434,15 +676,16 @@ static UITextField *VDTFindTextField(UIView *view) {
         [rootSpecifiers addObject:memoryGroupSpec];
 
         PSSpecifier *memoryEnabledSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Enable memory rule") target:self set:@selector(setResourceRuleValue:specifier:) get:@selector(readResourceRuleValue:) detail:nil cell:PSSwitchCell edit:nil];
-        [memoryEnabledSpec setProperty:(isPreferencesApp?@NO:@YES) forKey:@"enabled"];
+        [memoryEnabledSpec setProperty:@(!locked) forKey:@"enabled"];
         [memoryEnabledSpec setProperty:@NO forKey:@"default"];
         [memoryEnabledSpec setProperty:@"enabled" forKey:@"key"];
         [memoryEnabledSpec setProperty:@"memoryRules" forKey:@"vdtRuleSection"];
+        [memoryEnabledSpec setProperty:VDTTile(@"memorychip", locked ? VDTToneMuted : VDTToneAccent, VDTTileSide) forKey:@"iconImage"];
         [rootSpecifiers addObject:memoryEnabledSpec];
 
         PSTextFieldSpecifier* memoryActiveSpec = [PSTextFieldSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Active limit") target:self set:@selector(setResourceRuleValue:specifier:) get:@selector(readResourceRuleValue:) detail:nil cell:PSEditTextCell edit:nil];
         [memoryActiveSpec setKeyboardType:UIKeyboardTypeNumbersAndPunctuation autoCaps:UITextAutocapitalizationTypeNone autoCorrection:UITextAutocorrectionTypeNo];
-        [memoryActiveSpec setProperty:(isPreferencesApp?@NO:@YES) forKey:@"enabled"];
+        [memoryActiveSpec setProperty:@(!locked) forKey:@"enabled"];
         [memoryActiveSpec setPlaceholder:@"0"];
         [memoryActiveSpec setProperty:@"active" forKey:@"key"];
         [memoryActiveSpec setProperty:@"memoryRules" forKey:@"vdtRuleSection"];
@@ -452,7 +695,7 @@ static UITextField *VDTFindTextField(UIView *view) {
 
         PSTextFieldSpecifier* memoryInactiveSpec = [PSTextFieldSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Inactive limit") target:self set:@selector(setResourceRuleValue:specifier:) get:@selector(readResourceRuleValue:) detail:nil cell:PSEditTextCell edit:nil];
         [memoryInactiveSpec setKeyboardType:UIKeyboardTypeNumbersAndPunctuation autoCaps:UITextAutocapitalizationTypeNone autoCorrection:UITextAutocorrectionTypeNo];
-        [memoryInactiveSpec setProperty:(isPreferencesApp?@NO:@YES) forKey:@"enabled"];
+        [memoryInactiveSpec setProperty:@(!locked) forKey:@"enabled"];
         [memoryInactiveSpec setPlaceholder:@"0"];
         [memoryInactiveSpec setProperty:@"inactive" forKey:@"key"];
         [memoryInactiveSpec setProperty:@"memoryRules" forKey:@"vdtRuleSection"];
@@ -467,15 +710,16 @@ static UITextField *VDTFindTextField(UIView *view) {
         [rootSpecifiers addObject:jetsamGroupSpec];
 
         PSSpecifier *jetsamEnabledSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Enable reclaim priority rule") target:self set:@selector(setResourceRuleValue:specifier:) get:@selector(readResourceRuleValue:) detail:nil cell:PSSwitchCell edit:nil];
-        [jetsamEnabledSpec setProperty:(isPreferencesApp?@NO:@YES) forKey:@"enabled"];
+        [jetsamEnabledSpec setProperty:@(!locked) forKey:@"enabled"];
         [jetsamEnabledSpec setProperty:@NO forKey:@"default"];
         [jetsamEnabledSpec setProperty:@"enabled" forKey:@"key"];
         [jetsamEnabledSpec setProperty:@"jetsamRules" forKey:@"vdtRuleSection"];
+        [jetsamEnabledSpec setProperty:VDTTile(@"arrow.3.trianglepath", locked ? VDTToneMuted : VDTToneAccent, VDTTileSide) forKey:@"iconImage"];
         [rootSpecifiers addObject:jetsamEnabledSpec];
 
         PSTextFieldSpecifier* jetsamBandSpec = [PSTextFieldSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Priority band") target:self set:@selector(setResourceRuleValue:specifier:) get:@selector(readResourceRuleValue:) detail:nil cell:PSEditTextCell edit:nil];
         [jetsamBandSpec setKeyboardType:UIKeyboardTypeNumbersAndPunctuation autoCaps:UITextAutocapitalizationTypeNone autoCorrection:UITextAutocorrectionTypeNo];
-        [jetsamBandSpec setProperty:(isPreferencesApp?@NO:@YES) forKey:@"enabled"];
+        [jetsamBandSpec setProperty:@(!locked) forKey:@"enabled"];
         [jetsamBandSpec setPlaceholder:@"16"];
         [jetsamBandSpec setProperty:@"priority" forKey:@"key"];
         [jetsamBandSpec setProperty:@"jetsamRules" forKey:@"vdtRuleSection"];
@@ -484,8 +728,7 @@ static UITextField *VDTFindTextField(UIView *view) {
         [jetsamEnabledSpec setProperty:@[jetsamBandSpec] forKey:@"vdtDisclosureRows"];
 
         if ([self configurationType] == VDTConfigTypeExtension) {
-            // Same shape as the CPU and nice follow sections: the group name
-            // states the current state, the footer explains following.
+            // The group name states the current state, the footer explains following.
             BOOL memoryOwn = VDTHasProcessResourceRule([self validIdentifier], VDTConfigTypeExtension, @"memoryRules", nil);
             PSSpecifier *memoryGroup = [PSSpecifier preferenceSpecifierNamed:
                 VDTLoc(self.class, memoryOwn ? @"Independent memory rule" : @"Memory follows containing app")
@@ -497,6 +740,7 @@ static UITextField *VDTFindTextField(UIView *view) {
                 target:self set:nil get:nil detail:nil cell:PSButtonCell edit:nil];
             [memoryFollow setButtonAction:@selector(vdtFollowMemoryApp)];
             [memoryFollow setProperty:@YES forKey:@"vdtDestructive"];
+            [memoryFollow setProperty:@(memoryOwn) forKey:@"enabled"];
             [rootSpecifiers addObject:memoryFollow];
             BOOL jetsamOwn = VDTHasProcessResourceRule([self validIdentifier], VDTConfigTypeExtension, @"jetsamRules", nil);
             PSSpecifier *jetsamGroup = [PSSpecifier preferenceSpecifierNamed:
@@ -509,6 +753,7 @@ static UITextField *VDTFindTextField(UIView *view) {
                 target:self set:nil get:nil detail:nil cell:PSButtonCell edit:nil];
             [priorityFollow setButtonAction:@selector(vdtFollowJetsamApp)];
             [priorityFollow setProperty:@YES forKey:@"vdtDestructive"];
+            [priorityFollow setProperty:@(jetsamOwn) forKey:@"enabled"];
             [rootSpecifiers addObject:priorityFollow];
         }
         return rootSpecifiers;
@@ -528,18 +773,16 @@ static UITextField *VDTFindTextField(UIView *view) {
         if (value) [link setProperty:value forKey:key];
     }
     [link setProperty:@YES forKey:@"vdtAdvancedPage"];
+    [link setProperty:VDTTile(@"memorychip", VDTToneAccent, VDTTileSide) forKey:@"iconImage"];
     _advancedLinkSpecifier = link;
     return @[group, link];
 }
 
+// The summary is drawn as a chip (vdtApplyAdvancedChipToCell:); keep the
+// native value label empty so the two never disagree.
 - (id)vdtAdvancedSummary:(PSSpecifier *)specifier {
     (void)specifier;
-    BOOL on = NO;
-    for (NSString *section in @[@"memoryRules", @"jetsamRules"]) {
-        id value = valueForProcessResourceRuleKey([self validIdentifier], @"enabled", @NO, [self configurationType], section);
-        if ([value isKindOfClass:NSNumber.class] && [value boolValue]) on = YES;
-    }
-    return on ? VDTLoc(self.class, @"On") : VDTLoc(self.class, @"Off");
+    return @"";
 }
 
 - (void)vdtFollowMemoryApp { [self vdtFollowResourceSection:@"memoryRules"]; }
@@ -555,6 +798,7 @@ static UITextField *VDTFindTextField(UIView *view) {
     [alert addAction:[UIAlertAction actionWithTitle:VDTLoc(self.class, @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
     __weak typeof(self) weakSelf = self;
     [alert addAction:[UIAlertAction actionWithTitle:VDTLoc(self.class, title) style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        (void)action;
         VDTProcessConfiguration *owner = weakSelf; if (!owner) return;
         BOOL saved = VDTResourceFollowApp([owner validIdentifier], section);
         if (!saved) [owner presentResourceRuleError:VDTLoc(owner.class, @"Resource rule save failed")
@@ -575,6 +819,7 @@ static UITextField *VDTFindTextField(UIView *view) {
     __weak typeof(self) weakSelf = self;
     [alert addAction:[UIAlertAction actionWithTitle:VDTLoc(self.class, @"Follow containing app CPU")
         style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+            (void)action;
             VDTProcessConfiguration *owner = weakSelf;
             if (!owner) return;
             BOOL saved = VDTRemoveExtensionCPUConfigReportingResult([owner validIdentifier]);
@@ -592,12 +837,21 @@ static UITextField *VDTFindTextField(UIView *view) {
     [self presentViewController:alert animated:YES completion:nil];
 }
 
+- (void)vdtPresentNotice:(NSString *)title message:(NSString *)message {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:VDTLoc(self.class, @"OK")
+        style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
 - (void)presentResourceRuleError:(NSString *)title message:(NSString *)message {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message
         preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:VDTLoc(self.class, @"OK")
         style:UIAlertActionStyleDefault handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
+    VDTHaptic(UINotificationFeedbackTypeError);
 }
 
 - (void)vdtReloadIndependentRules {
@@ -609,6 +863,7 @@ static UITextField *VDTFindTextField(UIView *view) {
         [(VDTProcessConfiguration *)parent vdtReloadIndependentRules];
     else if ([parent respondsToSelector:@selector(reloadSpecifiers)])
         [(PSListController *)parent reloadSpecifiers];
+    [self vdtRefreshHeader];
 }
 
 - (void)setResourceRuleValue:(id)value specifier:(PSSpecifier*)specifier{
@@ -643,6 +898,11 @@ static UITextField *VDTFindTextField(UIView *view) {
     return valueForProcessResourceRuleKey([self validIdentifier], key, [specifier propertyForKey:@"default"], [self configurationType], section);
 }
 
+- (BOOL)vdtPolicyIsThrottle:(id)policy {
+    return [policy respondsToSelector:@selector(integerValue)]
+        && [policy integerValue] == (NSInteger)VDTViolationPolicyThrottle;
+}
+
 // CPU text fields: empty clears the value (enforcement off, as before); any
 // other input must be a whole number in the range of the saved action.
 - (NSString *)vdtCPUFieldError:(NSString *)key value:(id)value {
@@ -652,16 +912,47 @@ static UITextField *VDTFindTextField(UIView *view) {
         return number ? nil : VDTLoc(self.class, @"Enter a whole number of seconds greater than 0.");
     id policy = valueForProcessConfigKey([self validIdentifier], @"violationPolicy",
         @(VDTViolationPolicyMonitorAndTerminate), [self configurationType]);
-    BOOL throttle = [policy respondsToSelector:@selector(integerValue)]
-        && [policy integerValue] == (NSInteger)VDTViolationPolicyThrottle;
+    BOOL throttle = [self vdtPolicyIsThrottle:policy];
     NSInteger maximum = throttle ? 255 : 100;
     if (number && number.integerValue <= maximum) return nil;
     return throttle ? VDTLoc(self.class, @"Throttle accepts a whole number from 1 to 255.")
         : VDTLoc(self.class, @"Terminate accepts a whole number from 1 to 100.");
 }
 
+// No getter side effects: availability is computed when the page is built
+// and whenever the action changes, never from inside readProcessConfigValue.
+- (void)vdtUpdateIntervalAvailabilityForPolicy:(id)policy reload:(BOOL)reload {
+    BOOL enabled = ![self vdtCPULocked] && ![self vdtPolicyIsThrottle:policy];
+    [_intervalSpecifier setProperty:@(enabled) forKey:@"enabled"];
+    if (reload && _intervalSpecifier && [_specifiers containsObject:_intervalSpecifier])
+        [self reloadSpecifier:_intervalSpecifier animated:YES];
+}
+
+// Terminate accepts 1–100 %, Throttle up to 255 %. Switching the action must
+// not leave a saved limit the runtime would silently treat as invalid.
+- (void)vdtClampPercentageForPolicy:(id)policy {
+    if ([self vdtPolicyIsThrottle:policy]) return;
+    id stored = valueForProcessConfigKey([self validIdentifier], @"percentage", nil, [self configurationType]);
+    NSNumber *number = stored ? VDTResourceRuleInteger(stored, 1) : nil;
+    if (!number || number.integerValue <= 100) return;
+    BOOL saved = setValueForProcessConfigKey([self validIdentifier], @"percentage", @"100", [self configurationType]);
+    if (_percentageSpecifier && [_specifiers containsObject:_percentageSpecifier])
+        [self reloadSpecifier:_percentageSpecifier animated:NO];
+    if (saved) {
+        [self vdtPresentNotice:VDTLoc(self.class, @"CPU limit adjusted")
+            message:[NSString stringWithFormat:VDTLoc(self.class, @"Terminate accepts at most 100%%. The saved limit of %@%% was changed to 100%%."), number]];
+    } else {
+        [self presentResourceRuleError:VDTLoc(self.class, @"CPU rule save failed")
+            message:VDTLoc(self.class, @"The saved limit is above 100% and is not valid for Terminate. Enter a value from 1 to 100.")];
+    }
+}
+
 - (void)setProcessConfigValue:(id)value specifier:(PSSpecifier*)specifier{
     NSString *key = [specifier propertyForKey:@"key"];
+    if ([self vdtCPULocked]) {
+        [self reloadSpecifier:specifier animated:NO];
+        return;
+    }
 
     if ([key isEqualToString:@"percentage"] || [key isEqualToString:@"interval"]) {
         NSString *problem = [self vdtCPUFieldError:key value:value];
@@ -671,21 +962,32 @@ static UITextField *VDTFindTextField(UIView *view) {
             [self presentResourceRuleError:VDTLoc(self.class, @"Invalid value") message:problem];
             return;
         }
+        // Save the canonical digits ("080" -> "80"); empty stays empty.
+        NSNumber *number = VDTResourceRuleInteger(value, 1);
+        if (number) value = number.stringValue;
     }
-    
-    void (^setValueBlock)() = ^{
-        setValueForProcessConfigKey([self validIdentifier], key, value, [self configurationType]);
+
+    void (^setValueBlock)(void) = ^{
+        BOOL saved = setValueForProcessConfigKey([self validIdentifier], key, value, [self configurationType]);
+        if (!saved) {
+            [self reloadSpecifier:specifier animated:NO];
+            [self presentResourceRuleError:VDTLoc(self.class, @"CPU rule save failed")
+                message:VDTLoc(self.class, @"The saved settings could not be read or written. Nothing was changed.")];
+            return;
+        }
         if ([key isEqualToString:@"enabled"]) [self vdtSyncDisclosureForToggle:self->_enabledSpecifier];
-        
+
         UIViewController *parentController = (UIViewController *)[self valueForKey:@"_parentController"];
-        
+
         switch ([self configurationType]) {
             case VDTConfigTypeApp:{
-                [(VDTApplicationListSubcontrollerController *)parentController reloadSpecifier:[(VDTApplicationListSubcontrollerController *)parentController specifierForApplicationWithIdentifier:[self validIdentifier]] animated:NO];
+                if ([parentController isKindOfClass:VDTApplicationListSubcontrollerController.class])
+                    [(VDTApplicationListSubcontrollerController *)parentController reloadSpecifier:[(VDTApplicationListSubcontrollerController *)parentController specifierForApplicationWithIdentifier:[self validIdentifier]] animated:NO];
                 break;
             }
             case VDTConfigTypeDaemon:{
-                [(VDTDaemonListController *)parentController reloadValueOfSelectedSpecifier];
+                if ([parentController isKindOfClass:VDTDaemonListController.class])
+                    [(VDTDaemonListController *)parentController reloadValueOfSelectedSpecifier];
                 break;
             }
             case VDTConfigTypeExtension:{
@@ -696,28 +998,16 @@ static UITextField *VDTFindTextField(UIView *view) {
             default:
                 break;
         }
+        [self vdtRefreshHeader];
+        if ([key isEqualToString:@"violationPolicy"]) {
+            [self vdtUpdateIntervalAvailabilityForPolicy:value reload:YES];
+            [self vdtClampPercentageForPolicy:value];
+        }
     };
-    
-    if ([key isEqualToString:@"enabled"]){
-        if ([self shouldAskForConsent:[self validIdentifier]] && [value boolValue]){
-            [self presentConsentPromptForProcess:[self validIdentifier] block:setValueBlock];
-            return;
-        }else{
-            setValueBlock();
-            return;
-        }
-    }else if ([key isEqualToString:@"violationPolicy"]){
-        switch ([value unsignedLongValue]) {
-            case VDTViolationPolicyMonitorAndTerminate:
-                [_intervalSpecifier setProperty:@YES forKey:@"enabled"];
-                break;
-            case VDTViolationPolicyThrottle:
-                [_intervalSpecifier setProperty:@NO forKey:@"enabled"];
-                break;
-            default:
-                break;
-        }
-        [self reloadSpecifier:_intervalSpecifier animated:YES];
+
+    if ([key isEqualToString:@"enabled"] && [self shouldAskForConsent:[self validIdentifier]] && [value boolValue]) {
+        [self presentConsentPromptForProcess:[self validIdentifier] block:setValueBlock];
+        return;
     }
     setValueBlock();
 }
@@ -725,19 +1015,9 @@ static UITextField *VDTFindTextField(UIView *view) {
 - (id)readProcessConfigValue:(PSSpecifier*)specifier{
     NSString *key = [specifier propertyForKey:@"key"];
     id value = valueForProcessConfigKey([self validIdentifier], key, [specifier propertyForKey:@"default"], [self configurationType]);
-    if ([key isEqualToString:@"violationPolicy"]){
-        switch ([value unsignedLongValue]) {
-            case VDTViolationPolicyMonitorAndTerminate:
-                [_intervalSpecifier setProperty:@YES forKey:@"enabled"];
-                break;
-            case VDTViolationPolicyThrottle:
-                [_intervalSpecifier setProperty:@NO forKey:@"enabled"];
-                break;
-            default:
-                break;
-        }
-        [self reloadSpecifier:_intervalSpecifier animated:YES];
-    }
+    // Text fields display strings; older saves may hold numbers.
+    if (([key isEqualToString:@"percentage"] || [key isEqualToString:@"interval"]) && [value isKindOfClass:NSNumber.class])
+        return [value stringValue];
     return value;
 }
 

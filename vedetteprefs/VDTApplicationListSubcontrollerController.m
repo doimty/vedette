@@ -7,6 +7,7 @@
 #import "VDTListPresentation.h"
 #import "VDTLocalization.h"
 #import "VDTStyle.h"
+#import "VDTChipView.h"
 
 // Cheap change token for the saved configuration. A rewrite replaces the file,
 // so mtime+size advance; an unchanged file must not rebuild the whole list.
@@ -33,13 +34,23 @@ static NSString *VDTApplicationListPrefsToken(void) {
     self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
     VDTStyleTable(self.table);
     _searchController.searchBar.placeholder = VDTLoc(self.class, @"Search");
+    VDTStyleSearchBar(_searchController.searchBar);
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [super tableView:tableView cellForRowAtIndexPath:indexPath];
-    VDTStyleCell(cell);
+    VDTStyleGroupedCell(cell, tableView, indexPath);
+    PSSpecifier *specifier = [self specifierAtIndexPath:indexPath];
+    NSString *identifier = [specifier propertyForKey:@"applicationIdentifier"];
+    if ([identifier isKindOfClass:NSString.class] && identifier.length) {
+        NSDictionary *prefs = [specifier propertyForKey:@"vdtListPrefsSnapshot"];
+        BOOL on = VDTListConfigurationEnabled(identifier, VDTConfigTypeApp, [prefs isKindOfClass:NSDictionary.class] ? prefs : nil);
+        VDTApplyChipAccessory(cell, on ? VDTLoc(self.class, @"On") : nil, VDTToneAccent, YES);
+    }
     return cell;
 }
+
+VDT_STYLED_TABLE_HOOKS(VDTApplicationListSubcontrollerController)
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
@@ -85,8 +96,9 @@ static NSString *VDTApplicationListPrefsToken(void) {
     return specifier;
 }
 
+// The status is drawn as a chip in cellForRow; the native value stays empty.
 - (NSString *)previewStringForApplicationWithIdentifier:(NSString *)applicationID {
-    return VDTListConfigurationEnabled(applicationID, VDTConfigTypeApp, nil)
-        ? VDTLoc(self.class, @"On") : @"";
+    (void)applicationID;
+    return @"";
 }
 @end

@@ -80,7 +80,17 @@ VDTPolicyTransitionResult VDTApplyPolicyTransition(pid_t pid,
 
         if (!identityIsCurrent(pid, operations, &result)) return result;
         result.applyResult = operations->setFatal(pid, percentage, interval, operations->context);
-        if (result.applyResult != 0) return result;
+        if (result.applyResult != 0) {
+            // The previous monitor is already cleared and disabled. Hand the
+            // process back to the system defaults rather than leaving it with
+            // no CPU monitor at all. The transition still reports failure.
+            if (operations->setCpuMonitorDefaults && identityIsCurrent(pid, operations, &result)) {
+                result.defaultsResult = operations->setCpuMonitorDefaults(pid, operations->context);
+                if (identityIsCurrent(pid, operations, &result))
+                    result.resumeResult = operations->resumeCpuMonitor(pid, operations->context);
+            }
+            return result;
+        }
 
         if (!identityIsCurrent(pid, operations, &result)) return result;
         result.resumeResult = operations->resumeCpuMonitor(pid, operations->context);

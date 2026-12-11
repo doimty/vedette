@@ -39,9 +39,11 @@
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
 {
 	UITableViewCell *cell = [super tableView:tableView cellForRowAtIndexPath:indexPath];
-	VDTStyleCell(cell);
+	VDTStyleGroupedCell(cell, tableView, indexPath);
 	return cell;
 }
+
+VDT_STYLED_TABLE_HOOKS(VDTListController)
 
 //Must be overwritten by subclass
 - (NSString*)topTitle
@@ -61,6 +63,7 @@
 	_searchController = [[UISearchController alloc] initWithSearchResultsController:nil];
 	_searchController.searchResultsUpdater = self;
 	_searchController.searchBar.placeholder = VDTLoc(self.class, @"Search");
+	VDTStyleSearchBar(_searchController.searchBar);
 	self.definesPresentationContext = YES;
 	if (@available(iOS 9.1, *)) _searchController.obscuresBackgroundDuringPresentation = NO;
 
@@ -125,7 +128,8 @@
 }
 
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier*)specifier {
-    setValueForKey(specifier.properties[@"key"], value);
+    // A refused write (unreadable settings) must not leave an optimistic value.
+    if (!setValueForKey(specifier.properties[@"key"], value)) [self reloadSpecifier:specifier animated:YES];
 }
 
 @end

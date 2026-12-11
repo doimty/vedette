@@ -349,7 +349,11 @@ static int writeStatusReceipt(VDTNiceStore *store, NSDictionary *receipt) {
     [attempted removeAllObjects]; [attemptStates removeAllObjects]; [goneCleanupStarted removeAllObjects]; [outcomes removeAllObjects];
     VDTNiceStoreClose(&store); loaded = NO;
     [self load];
-    if (rules.count > VDTNiceMaximumRecords) loadError = E2BIG;
+    // Only rows that actually carry nice fields count toward the bound; plain
+    // App/Daemon CPU rows must not disable the whole nice subsystem.
+    NSUInteger presentRules = 0;
+    for (NSDictionary *rule in rules.allValues) if ([rule[@"present"] boolValue]) ++presentRules;
+    if (presentRules > VDTNiceMaximumRecords) loadError = E2BIG;
     [self checkRestoreRequest];
 }
 - (int)save:(const VDTNiceRecord *)r target:(NSDictionary *)target {

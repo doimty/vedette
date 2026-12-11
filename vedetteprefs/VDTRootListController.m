@@ -7,13 +7,19 @@
 #import "../VDTShared.h"
 #import "VDTLocalization.h"
 #import "VDTStyle.h"
+#import "VDTChipView.h"
+#import "VDTNavChrome.h"
+#import "VDTHeroCell.h"
 #import "VDTHeaderCell.h"
+#import "VDTColophonView.h"
+#import "VDTListPresentation.h"
 #import "VDTAboutListController.h"
 #import "VDTExtensionListController.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
-// Exported backups larger than this are rejected rather than parsed.
-#define VDT_RULES_IMPORT_LIMIT (4 * 1024 * 1024)
+// Backups use the same bound as every runtime reader of the saved settings
+// (VDT_PREFS_SIZE_LIMIT, 2 MiB); a larger file could never be applied.
+#define VDT_RULES_IMPORT_LIMIT VDT_PREFS_SIZE_LIMIT
 
 // Implemented privately by PSListController; declared in a category so the
 // compiler does not expect this class to define it.
@@ -22,8 +28,11 @@
 @end
 
 @interface VDTRootListController () <UIDocumentPickerDelegate> {
-    PSSpecifier *_headerSpecifier;
+    PSSpecifier *_heroSpecifier;
+    PSSpecifier *_enabledSpecifier;
     PSSpecifier *_exportSpecifier;
+    NSArray<PSSpecifier *> *_ruleLinks;
+    VDTNavChrome *_chrome;
 }
 @end
 
@@ -48,10 +57,54 @@ static BOOL VDTLooksLikeVedetteRules(id rules) {
     return recognized;
 }
 
+// Settings and the runtime must read a switch the same way. The runtime only
+// accepts a real Boolean, while the list UI also honours 1/"YES". Convert the
+// unambiguous spellings to Booleans before saving; anything else is kept as is
+// and stays disabled at runtime.
+static id VDTNormalizedSwitch(id value) {
+    if (!value) return nil;
+    if ([value isKindOfClass:[NSNumber class]]) {
+        if (CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID()) return value;
+        double number = [value doubleValue];
+        if (number == 0 || number == 1) return @(number == 1);
+        return value;
+    }
+    if ([value isKindOfClass:[NSString class]]) {
+        NSString *text = [(NSString *)value lowercaseString];
+        if ([@[@"1", @"yes", @"true"] containsObject:text]) return @YES;
+        if ([@[@"0", @"no", @"false"] containsObject:text]) return @NO;
+    }
+    return value;
+}
+
+static NSDictionary *VDTNormalizedImportedRules(NSDictionary *rules) {
+    NSMutableDictionary *result = [rules mutableCopy];
+    if (result[@"enabled"]) result[@"enabled"] = VDTNormalizedSwitch(result[@"enabled"]);
+    for (NSString *section in @[@"appConfigs", @"daemonConfigs", @"extensionConfigs", @"memoryRules", @"jetsamRules"]) {
+        NSArray *rows = result[section];
+        if (![rows isKindOfClass:[NSArray class]]) continue;
+        NSMutableArray *normalized = [NSMutableArray arrayWithCapacity:rows.count];
+        for (id row in rows) {
+            if (![row isKindOfClass:[NSDictionary class]]) { [normalized addObject:row]; continue; }
+            NSMutableDictionary *copy = [row mutableCopy];
+            for (NSString *key in @[@"enabled", @"niceEnabled"])
+                if (copy[key]) copy[key] = VDTNormalizedSwitch(copy[key]);
+            [normalized addObject:copy];
+        }
+        result[section] = normalized;
+    }
+    return result;
+}
+
 // Same predicate the export action uses: an empty or missing file has nothing to export.
 static BOOL VDTHasSavedRules(void) {
     id rules = [NSDictionary dictionaryWithContentsOfFile:PREFS_PATH];
     return [rules isKindOfClass:[NSDictionary class]] && [rules count] > 0;
+}
+
+static BOOL VDTGlobalSwitchOn(NSDictionary *prefs) {
+    id value = prefs[@"enabled"];
+    return !value || (([value isKindOfClass:[NSNumber class]] || [value isKindOfClass:[NSString class]]) && [value boolValue]);
 }
 
 @implementation VDTRootListController
@@ -63,19 +116,25 @@ static BOOL VDTHasSavedRules(void) {
     if (VDTMigrateLegacyPrefsIfNeeded()) VDTPostPrefsChanged();
 }
 
+- (PSSpecifier *)ruleLinkNamed:(NSString *)name detail:(Class)detail cell:(NSInteger)cell
+    symbol:(NSString *)symbol type:(VDTConfigType)type {
+    PSSpecifier *link = [PSSpecifier preferenceSpecifierNamed:name target:nil set:nil get:nil
+        detail:detail cell:cell edit:nil];
+    [link setProperty:VDTTile(symbol, VDTToneAccent, VDTTileSide) forKey:@"iconImage"];
+    [link setProperty:@(type) forKey:@"vdtCountType"];
+    return link;
+}
+
 - (NSArray *)specifiers {
     if (!_specifiers) {
         NSMutableArray *rootSpecifiers = [[NSMutableArray alloc] init];
 
-        // Inline header (icon left, text right), like the rule page: the
-        // standalone centred header took too much vertical space.
+        // Hero card: brand icon, version, saved-rule status.
         [rootSpecifiers addObject:[PSSpecifier emptyGroupSpecifier]];
-        _headerSpecifier = VDTHeaderSpecifier(@"Vedette",
-            VDTLoc(self.class, @"Per-process CPU, priority and memory control."), @"vedette");
-        [self applyVersionToHeader];
-        [rootSpecifiers addObject:_headerSpecifier];
+        _heroSpecifier = VDTHeroSpecifier();
+        [rootSpecifiers addObject:_heroSpecifier];
 
-        //Tweak
+        // Global switch
         PSSpecifier *tweakEnabledGroupSpec = [PSSpecifier preferenceSpecifierNamed:@"" target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
         [tweakEnabledGroupSpec setProperty:VDTLoc(self.class, @"Only individually enabled rules are applied. Turning this off keeps your saved rules.") forKey:@"footerText"];
         [rootSpecifiers addObject:tweakEnabledGroupSpec];
@@ -86,16 +145,15 @@ static BOOL VDTHasSavedRules(void) {
         [tweakEnabledSpec setProperty:@YES forKey:@"default"];
         [tweakEnabledSpec setProperty:VEDETTE_IDENTIFIER forKey:@"defaults"];
         [tweakEnabledSpec setProperty:PREFS_CHANGED_NN forKey:@"PostNotification"];
-        [tweakEnabledSpec setProperty:VDTIconTile(@"power", VDTAccentColor()) forKey:@"iconImage"];
+        _enabledSpecifier = tweakEnabledSpec;
         [rootSpecifiers addObject:tweakEnabledSpec];
 
-        //Manage
+        // Rules
         PSSpecifier *manageGroupSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Process rules") target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
         [manageGroupSpec setProperty:VDTLoc(self.class, @"Enabled rules are listed first. Status shows saved settings, not live activity.") forKey:@"footerText"];
         [rootSpecifiers addObject:manageGroupSpec];
 
-        //Apps
-        PSSpecifier *altListSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Applications") target:nil set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:) detail:NSClassFromString(@"VDTApplicationListSubcontrollerController") cell:PSLinkListCell edit:nil];
+        PSSpecifier *altListSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Applications") target:nil set:nil get:nil detail:NSClassFromString(@"VDTApplicationListSubcontrollerController") cell:PSLinkListCell edit:nil];
         [altListSpec setProperty:@"VDTProcessConfiguration" forKey:@"subcontrollerClass"];
         [altListSpec setProperty:VDTLoc(self.class, @"Applications") forKey:@"label"];
         [altListSpec setProperty:@[
@@ -106,39 +164,38 @@ static BOOL VDTHasSavedRules(void) {
         [altListSpec setProperty:@NO forKey:@"alphabeticIndexingEnabled"];
         [altListSpec setProperty:@NO forKey:@"showIdentifiersAsSubtitle"];
         [altListSpec setProperty:@(VDTConfigTypeApp) forKey:@"configurationType"];
-        [altListSpec setProperty:VDTIconTile(@"square.grid.2x2.fill", UIColor.systemBlueColor) forKey:@"iconImage"];
+        [altListSpec setProperty:VDTTile(@"square.grid.2x2.fill", VDTToneAccent, VDTTileSide) forKey:@"iconImage"];
+        [altListSpec setProperty:@(VDTConfigTypeApp) forKey:@"vdtCountType"];
         [rootSpecifiers addObject:altListSpec];
 
-        //App extensions
-        PSSpecifier *extensionListSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"App extensions")
-            target:nil set:nil get:nil detail:VDTExtensionListController.class cell:PSLinkCell edit:nil];
-        [extensionListSpec setProperty:VDTIconTile(@"puzzlepiece.extension.fill", UIColor.systemPurpleColor) forKey:@"iconImage"];
+        PSSpecifier *extensionListSpec = [self ruleLinkNamed:VDTLoc(self.class, @"App extensions")
+            detail:VDTExtensionListController.class cell:PSLinkCell symbol:@"puzzlepiece.extension.fill"
+            type:VDTConfigTypeExtension];
         [rootSpecifiers addObject:extensionListSpec];
 
-        //Daemons
-        PSSpecifier *daemonListSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Daemons") target:nil set:nil get:nil detail:NSClassFromString(@"VDTDaemonListController") cell:PSLinkCell edit:nil];
-        [daemonListSpec setProperty:VDTIconTile(@"gearshape.2.fill", UIColor.systemGrayColor) forKey:@"iconImage"];
+        PSSpecifier *daemonListSpec = [self ruleLinkNamed:VDTLoc(self.class, @"Daemons")
+            detail:NSClassFromString(@"VDTDaemonListController") cell:PSLinkCell symbol:@"gearshape.2.fill"
+            type:VDTConfigTypeDaemon];
         [rootSpecifiers addObject:daemonListSpec];
+        _ruleLinks = @[altListSpec, extensionListSpec, daemonListSpec];
 
-        //Backup
+        // Backup
         PSSpecifier *backupGroupSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Backup") target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
         [backupGroupSpec setProperty:VDTLoc(self.class, @"Export saves every rule to a file you can keep in Files or share. Importing replaces the current rules; the previous rules are kept as a backup.") forKey:@"footerText"];
         [rootSpecifiers addObject:backupGroupSpec];
 
         PSSpecifier *exportSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Export rules") target:self set:nil get:nil detail:nil cell:PSButtonCell edit:nil];
         [exportSpec setButtonAction:@selector(exportRules:)];
-        [exportSpec setProperty:VDTIconTile(@"square.and.arrow.up", UIColor.systemGreenColor) forKey:@"iconImage"];
-        // Greyed out until there is something to export.
-        [exportSpec setProperty:@(VDTHasSavedRules()) forKey:@"enabled"];
         _exportSpecifier = exportSpec;
+        [self updateExportAvailability:VDTHasSavedRules()];
         [rootSpecifiers addObject:exportSpec];
 
         PSSpecifier *importSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Import rules") target:self set:nil get:nil detail:nil cell:PSButtonCell edit:nil];
         [importSpec setButtonAction:@selector(importRules:)];
-        [importSpec setProperty:VDTIconTile(@"square.and.arrow.down", UIColor.systemGreenColor) forKey:@"iconImage"];
+        [importSpec setProperty:VDTTile(@"square.and.arrow.down", VDTToneAccent, VDTTileSide) forKey:@"iconImage"];
         [rootSpecifiers addObject:importSpec];
 
-        //reset: alone in its own group, destructive.
+        // Reset: alone in its own card, destructive.
         PSSpecifier *resetGroupSpec = [PSSpecifier preferenceSpecifierNamed:@"" target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
         [resetGroupSpec setProperty:VDTLoc(self.class, @"Remove saved rules and request restoration of system CPU limits.") forKey:@"footerText"];
         [rootSpecifiers addObject:resetGroupSpec];
@@ -147,44 +204,74 @@ static BOOL VDTHasSavedRules(void) {
         [resetSpec setProperty:VDTLoc(self.class, @"Reset settings") forKey:@"label"];
         [resetSpec setButtonAction:@selector(reset)];
         [resetSpec setProperty:@YES forKey:@"vdtDestructive"];
-        [resetSpec setProperty:VDTIconTile(@"arrow.counterclockwise", UIColor.systemRedColor) forKey:@"iconImage"];
+        [resetSpec setProperty:VDTTile(@"arrow.counterclockwise", VDTToneDanger, VDTTileSide) forKey:@"iconImage"];
         [rootSpecifiers addObject:resetSpec];
 
-        // About carries the source link, version, license and Respring.
-        [rootSpecifiers addObject:[PSSpecifier emptyGroupSpecifier]];
+        // About, with the colophon as this group's footer.
+        PSSpecifier *aboutGroup = [PSSpecifier emptyGroupSpecifier];
+        [aboutGroup setProperty:VDTColophonView.class forKey:@"footerCellClass"];
+        [rootSpecifiers addObject:aboutGroup];
         PSSpecifier *about = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"About Vedette")
             target:nil set:nil get:nil detail:VDTAboutListController.class cell:PSLinkCell edit:nil];
-        [about setProperty:VDTIconTile(@"info.circle.fill", VDTSlateColor()) forKey:@"iconImage"];
+        [about setProperty:VDTTile(@"info.circle.fill", VDTToneMuted, VDTTileSide) forKey:@"iconImage"];
         [rootSpecifiers addObject:about];
 
         _specifiers = rootSpecifiers;
+        [self updateSummaryReloading:NO];
+        [self applyVersionToHero];
     }
-    
+
     return _specifiers;
 }
 
-- (void)applyVersionToHeader {
+- (void)updateExportAvailability:(BOOL)available {
+    [_exportSpecifier setProperty:@(available) forKey:@"enabled"];
+    [_exportSpecifier setProperty:VDTTile(@"square.and.arrow.up", available ? VDTToneAccent : VDTToneMuted, VDTTileSide)
+        forKey:@"iconImage"];
+}
+
+// Hero status, the enabled-rule counts on the three list links and the
+// global switch icon. Saved settings only; never a live claim.
+- (void)updateSummaryReloading:(BOOL)reload {
+    NSDictionary *prefs = getPrefs();
+    BOOL globalOn = VDTGlobalSwitchOn(prefs);
+    NSUInteger total = 0;
+    for (PSSpecifier *link in _ruleLinks) {
+        NSUInteger count = VDTListEnabledRuleCount((VDTConfigType)[[link propertyForKey:@"vdtCountType"] unsignedIntegerValue], prefs);
+        [link setProperty:@(count) forKey:@"vdtCount"];
+        total += count;
+    }
+    VDTHeroStatus status = !globalOn ? VDTHeroStatusPaused : total ? VDTHeroStatusActive : VDTHeroStatusEmpty;
+    [_heroSpecifier setProperty:@(status) forKey:@"heroStatus"];
+    [_heroSpecifier setProperty:@(total) forKey:@"heroRuleCount"];
+    [_enabledSpecifier setProperty:VDTTile(@"power", globalOn ? VDTToneAccent : VDTToneMuted, VDTTileSide) forKey:@"iconImage"];
+    if (!reload || !self.isViewLoaded) return;
+    for (PSSpecifier *specifier in [@[_heroSpecifier, _enabledSpecifier] arrayByAddingObjectsFromArray:_ruleLinks ?: @[]])
+        if ([_specifiers containsObject:specifier]) [self reloadSpecifier:specifier animated:NO];
+}
+
+- (void)applyVersionToHero {
     __weak typeof(self) weakSelf = self;
     VDTLoadPackageVersion(^(NSString *version) {
         VDTRootListController *strongSelf = weakSelf;
-        PSSpecifier *header = strongSelf ? strongSelf->_headerSpecifier : nil;
-        if (!header || version.length == 0) return;
-        NSString *line = [NSString stringWithFormat:VDTLoc(VDTRootListController.class, @"Version %@"), version];
-        if ([[header propertyForKey:@"headerVersion"] isEqualToString:line]) return;
-        [header setProperty:line forKey:@"headerVersion"];
-        if (strongSelf.isViewLoaded && [strongSelf->_specifiers containsObject:header])
-            [strongSelf reloadSpecifier:header animated:NO];
+        PSSpecifier *hero = strongSelf ? strongSelf->_heroSpecifier : nil;
+        if (!hero || version.length == 0) return;
+        if ([[hero propertyForKey:@"heroVersion"] isEqualToString:version]) return;
+        [hero setProperty:version forKey:@"heroVersion"];
+        if (strongSelf.isViewLoaded && [strongSelf->_specifiers containsObject:hero])
+            [strongSelf reloadSpecifier:hero animated:NO];
     });
 }
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     // Rules may have been created or removed on a sub-page.
-    NSNumber *hasRules = @(VDTHasSavedRules());
-    if (_exportSpecifier && ![[_exportSpecifier propertyForKey:@"enabled"] isEqual:hasRules]) {
-        [_exportSpecifier setProperty:hasRules forKey:@"enabled"];
+    BOOL hasRules = VDTHasSavedRules();
+    if (_exportSpecifier && ![[_exportSpecifier propertyForKey:@"enabled"] isEqual:@(hasRules)]) {
+        [self updateExportAvailability:hasRules];
         [self reloadSpecifier:_exportSpecifier animated:NO];
     }
+    [self updateSummaryReloading:YES];
 }
 
 -(void)viewDidLoad {
@@ -193,6 +280,14 @@ static BOOL VDTHasSavedRules(void) {
     self.view.tintColor = VDTAccentColor();
     self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
     VDTStyleTable(self.table);
+    _chrome = [[VDTNavChrome alloc] initWithController:self title:@"Vedette"];
+}
+
+- (void)scrollViewDidScroll:(UIScrollView *)scrollView {
+    if ([PSListController instancesRespondToSelector:_cmd]) [super scrollViewDidScroll:scrollView];
+    NSIndexPath *indexPath = _heroSpecifier ? [self indexPathForSpecifier:_heroSpecifier] : nil;
+    CGFloat maxY = indexPath ? CGRectGetMaxY([self.table rectForRowAtIndexPath:indexPath]) : -1;
+    [_chrome updateWithScrollView:scrollView headerMaxY:maxY];
 }
 
 - (UITableViewStyle)tableViewStyle { return UITableViewStyleInsetGrouped; }
@@ -201,7 +296,9 @@ static BOOL VDTHasSavedRules(void) {
     PSSpecifier *specifier = [self specifierAtIndexPath:indexPath];
     if ([[specifier propertyForKey:@"vdtHeader"] boolValue])
         return UITableViewAutomaticDimension;
-    return [super tableView:tableView heightForRowAtIndexPath:indexPath];
+    CGFloat height = [super tableView:tableView heightForRowAtIndexPath:indexPath];
+    // Fixed heights get the 52 pt row minimum; automatic heights self-size.
+    return height > 0 && height < VDTRowMinHeight ? VDTRowMinHeight : height;
 }
 
 - (void)traitCollectionDidChange:(UITraitCollection *)previous {
@@ -211,13 +308,42 @@ static BOOL VDTHasSavedRules(void) {
     }
 }
 
+- (void)decorateCell:(UITableViewCell *)cell atIndexPath:(NSIndexPath *)indexPath tableView:(UITableView *)tableView {
+    VDTStyleGroupedCell(cell, tableView, indexPath);
+    PSSpecifier *specifier = [self specifierAtIndexPath:indexPath];
+    if ([[specifier propertyForKey:@"vdtDestructive"] boolValue])
+        cell.textLabel.textColor = VDTToneColor(VDTToneDanger);
+    id enabled = [specifier propertyForKey:@"enabled"];
+    if (enabled && ![enabled boolValue]) cell.textLabel.textColor = VDTColorTertiary();
+    NSNumber *countType = [specifier propertyForKey:@"vdtCountType"];
+    if (countType) {
+        NSUInteger count = [[specifier propertyForKey:@"vdtCount"] unsignedIntegerValue];
+        VDTApplyChipAccessory(cell, count ? [NSString stringWithFormat:@"%lu", (unsigned long)count] : nil,
+            VDTToneAccent, YES);
+        if (count) cell.accessibilityValue = [NSString stringWithFormat:VDTLoc(self.class, @"%ld rules enabled"), (long)count];
+    }
+}
+
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     // PSListController may omit optional willDisplayCell on iOS 15.
     UITableViewCell *cell = [super tableView:tableView cellForRowAtIndexPath:indexPath];
-    VDTStyleCell(cell);
-    if ([[[self specifierAtIndexPath:indexPath] propertyForKey:@"vdtDestructive"] boolValue])
-        cell.textLabel.textColor = UIColor.systemRedColor;
+    [self decorateCell:cell atIndexPath:indexPath tableView:tableView];
     return cell;
+}
+
+- (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath {
+    if ([PSListController instancesRespondToSelector:_cmd]) [super tableView:tableView willDisplayCell:cell forRowAtIndexPath:indexPath];
+    [self decorateCell:cell atIndexPath:indexPath tableView:tableView];
+}
+
+- (void)tableView:(UITableView *)tableView willDisplayHeaderView:(UIView *)view forSection:(NSInteger)section {
+    if ([PSListController instancesRespondToSelector:_cmd]) [super tableView:tableView willDisplayHeaderView:view forSection:section];
+    VDTStyleSectionHeaderView(view);
+}
+
+- (void)tableView:(UITableView *)tableView willDisplayFooterView:(UIView *)view forSection:(NSInteger)section {
+    if ([PSListController instancesRespondToSelector:_cmd]) [super tableView:tableView willDisplayFooterView:view forSection:section];
+    VDTStyleSectionFooterView(view);
 }
 
 - (id)readPreferenceValue:(PSSpecifier*)specifier {
@@ -225,7 +351,16 @@ static BOOL VDTHasSavedRules(void) {
 }
 
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier*)specifier {
-    setValueForKey(specifier.properties[@"key"], value);
+    if (!setValueForKey(specifier.properties[@"key"], value)) {
+        // Unreadable or unwritable settings are never replaced; show the
+        // saved value again instead of an optimistic switch position.
+        [self reloadSpecifier:specifier animated:YES];
+        [self presentNoticeWithTitle:VDTLoc(self.class, @"Save failed")
+            message:VDTLoc(self.class, @"The saved settings could not be read or written. Nothing was changed.")];
+        VDTHaptic(UINotificationFeedbackTypeError);
+        return;
+    }
+    [self updateSummaryReloading:YES];
 }
 
 -(void)reset{
@@ -234,37 +369,8 @@ static BOOL VDTHasSavedRules(void) {
         preferredStyle:UIAlertControllerStyleAlert];
 
     UIAlertAction *yesAction = [UIAlertAction actionWithTitle:VDTLoc(self.class, @"Reset") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action){
-        NSError *error = nil;
-        [[NSFileManager defaultManager] removeItemAtPath:PREFS_PATH_TMP error:nil];
-
-        // Nothing saved yet is already the default state, not a failure.
-        if (![[NSFileManager defaultManager] fileExistsAtPath:PREFS_PATH]) {
-            VDTPostPrefsChanged();
-            [self reloadSpecifiers];
-            return;
-        }
-
-        [[NSFileManager defaultManager] copyItemAtPath:PREFS_PATH toPath:PREFS_PATH_TMP error:&error];
-
-        void (^errorAlert)(NSError *) = ^(NSError *err){
-            [self presentNoticeWithTitle:VDTLoc(self.class, @"Reset failed") message:err.localizedDescription];
-        };
-
-        if (error){
-            errorAlert(error);
-            return;
-        }
-
-        [[NSFileManager defaultManager] removeItemAtPath:PREFS_PATH error:&error];
-
-        if (error){
-            errorAlert(error);
-            return;
-        }else{
-            CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), (CFStringRef)PREFS_CHANGED_NN, NULL, NULL, YES);
-            CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), (CFStringRef)RESTORE_ALL_MONITORS_NN, NULL, NULL, YES);
-            [self reloadSpecifiers];
-        }
+        (void)action;
+        [self performReset];
     }];
 
     UIAlertAction *noAction = [UIAlertAction actionWithTitle:VDTLoc(self.class, @"Cancel") style:UIAlertActionStyleCancel handler:nil];
@@ -273,6 +379,49 @@ static BOOL VDTHasSavedRules(void) {
     [alert addAction:noAction];
 
     [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)performReset {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSError *error = nil;
+    [fm removeItemAtPath:PREFS_PATH_TMP error:nil];
+
+    // Nothing saved yet is already the default state, not a failure.
+    if (![fm fileExistsAtPath:PREFS_PATH]) {
+        VDTPostPrefsChanged();
+        [self finishReset];
+        return;
+    }
+
+    // The CPU restore pass works from this snapshot of the old rules.
+    if (![fm copyItemAtPath:PREFS_PATH toPath:PREFS_PATH_TMP error:&error]) {
+        [self presentNoticeWithTitle:VDTLoc(self.class, @"Reset failed") message:error.localizedDescription];
+        VDTHaptic(UINotificationFeedbackTypeError);
+        return;
+    }
+
+    // Replace the rules with an explicit EMPTY configuration instead of
+    // deleting the file. A missing file is "settings unavailable" to the
+    // memory/reclaim runtime, which then may not revoke its own overrides;
+    // a readable empty file is an authoritative "no rules" and restores them.
+    // It also keeps the legacy-rule migration from ever running again.
+    if (!VDTWritePreferences(@{})) {
+        [fm removeItemAtPath:PREFS_PATH_TMP error:nil];
+        [self presentNoticeWithTitle:VDTLoc(self.class, @"Reset failed")
+            message:VDTLoc(self.class, @"The current rules were not changed.")];
+        VDTHaptic(UINotificationFeedbackTypeError);
+        return;
+    }
+    // VDTWritePreferences already posted the change notification.
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), (CFStringRef)RESTORE_ALL_MONITORS_NN, NULL, NULL, YES);
+    [self finishReset];
+}
+
+- (void)finishReset {
+    [self reloadSpecifiers];
+    VDTHaptic(UINotificationFeedbackTypeSuccess);
+    UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,
+        VDTLoc(self.class, @"Rules reset. System defaults were requested."));
 }
 
 #pragma mark - Backup
@@ -308,17 +457,21 @@ static BOOL VDTHasSavedRules(void) {
     NSData *data = [NSPropertyListSerialization dataWithPropertyList:rules format:NSPropertyListXMLFormat_v1_0 options:0 error:&error];
     if (!data || ![data writeToURL:url options:NSDataWritingAtomic error:&error]) {
         [self presentNoticeWithTitle:VDTLoc(self.class, @"Export failed") message:error.localizedDescription];
+        VDTHaptic(UINotificationFeedbackTypeError);
         return;
     }
     UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
     share.completionWithItemsHandler = ^(UIActivityType type, BOOL completed, NSArray *items, NSError *shareError) {
+        (void)type; (void)items; (void)shareError;
         [[NSFileManager defaultManager] removeItemAtURL:url error:nil];
+        if (completed) VDTHaptic(UINotificationFeedbackTypeSuccess);
     };
     [self anchorPopover:share toSpecifier:specifier];
     [self presentViewController:share animated:YES completion:nil];
 }
 
 - (void)importRules:(PSSpecifier *)specifier {
+    (void)specifier;
     UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypePropertyList] asCopy:YES];
     picker.delegate = self;
     picker.allowsMultipleSelection = NO;
@@ -326,6 +479,7 @@ static BOOL VDTHasSavedRules(void) {
 }
 
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    (void)controller;
     NSURL *url = urls.firstObject;
     if (!url) return;
     BOOL scoped = [url startAccessingSecurityScopedResource];
@@ -338,14 +492,17 @@ static BOOL VDTHasSavedRules(void) {
         [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:NULL error:nil] : nil;
     if (!VDTLooksLikeVedetteRules(rules)) {
         [self presentNoticeWithTitle:VDTLoc(self.class, @"Can't import this file") message:VDTLoc(self.class, @"This file is not a Vedette rules backup.")];
+        VDTHaptic(UINotificationFeedbackTypeError);
         return;
     }
+    NSDictionary *normalized = VDTNormalizedImportedRules(rules);
     UIAlertController *confirm = [UIAlertController alertControllerWithTitle:VDTLoc(self.class, @"Replace current rules?")
         message:VDTLoc(self.class, @"Your current rules are kept as a backup.")
         preferredStyle:UIAlertControllerStyleAlert];
     [confirm addAction:[UIAlertAction actionWithTitle:VDTLoc(self.class, @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
     [confirm addAction:[UIAlertAction actionWithTitle:VDTLoc(self.class, @"Import") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
-        [self applyImportedRules:rules];
+        (void)action;
+        [self applyImportedRules:normalized];
     }]];
     [self presentViewController:confirm animated:YES completion:nil];
 }
@@ -355,17 +512,25 @@ static BOOL VDTHasSavedRules(void) {
     if ([fm fileExistsAtPath:PREFS_PATH]) {
         NSString *previous = [PREFS_PATH.stringByDeletingPathExtension stringByAppendingString:@".before-import.plist"];
         [fm removeItemAtPath:previous error:nil];
-        [fm copyItemAtPath:PREFS_PATH toPath:previous error:nil];
+        // The promise is "your current rules are kept as a backup": never
+        // overwrite them unless that backup actually exists.
+        if (![fm copyItemAtPath:PREFS_PATH toPath:previous error:nil]) {
+            [self presentNoticeWithTitle:VDTLoc(self.class, @"Import failed") message:VDTLoc(self.class, @"The current rules were not changed.")];
+            VDTHaptic(UINotificationFeedbackTypeError);
+            return;
+        }
     }
-    if (![rules writeToFile:PREFS_PATH atomically:YES]) {
+    // Checked binary write: refuses anything larger than the runtime bound
+    // and posts the change notification only after the write succeeded.
+    if (!VDTWritePreferences(rules)) {
         [self presentNoticeWithTitle:VDTLoc(self.class, @"Import failed") message:VDTLoc(self.class, @"The current rules were not changed.")];
+        VDTHaptic(UINotificationFeedbackTypeError);
         return;
     }
     // runningboardd reloads and retires targets whose rules disappeared.
-    VDTPostPrefsChanged();
     // Success needs no OK alert: a haptic and the refreshed list confirm it.
-    UINotificationFeedbackGenerator *feedback = [UINotificationFeedbackGenerator new];
-    [feedback notificationOccurred:UINotificationFeedbackTypeSuccess];
+    VDTHaptic(UINotificationFeedbackTypeSuccess);
+    UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, VDTLoc(self.class, @"Rules imported."));
     [self reloadSpecifiers];
 }
 @end

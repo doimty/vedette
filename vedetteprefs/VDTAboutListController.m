@@ -25,14 +25,14 @@
 
         _versionSpecifier = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Version")
             target:self set:nil get:@selector(versionValue:) detail:nil cell:PSTitleValueCell edit:nil];
-        [_versionSpecifier setProperty:VDTIconTile(@"number", VDTSlateColor()) forKey:@"iconImage"];
+        [_versionSpecifier setProperty:VDTTile(@"number", VDTToneMuted, VDTTileSide) forKey:@"iconImage"];
         [items addObject:_versionSpecifier];
 
         PSSpecifier *source = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Project source")
             target:self set:nil get:nil detail:nil cell:PSButtonCell edit:nil];
         [source setProperty:@"https://github.com/doimty/vedette" forKey:@"url"];
         [source setProperty:@YES forKey:@"vdtExternalLink"];
-        [source setProperty:VDTIconTile(@"chevron.left.forwardslash.chevron.right", UIColor.systemIndigoColor) forKey:@"iconImage"];
+        [source setProperty:VDTTile(@"chevron.left.forwardslash.chevron.right", VDTToneAccent, VDTTileSide) forKey:@"iconImage"];
         [source setButtonAction:@selector(openProjectLink:)];
         [items addObject:source];
 
@@ -43,7 +43,7 @@
         PSSpecifier *respring = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Respring")
             target:self set:nil get:nil detail:nil cell:PSButtonCell edit:nil];
         [respring setButtonAction:@selector(confirmRespring)];
-        [respring setProperty:VDTIconTile(@"arrow.clockwise", UIColor.systemOrangeColor) forKey:@"iconImage"];
+        [respring setProperty:VDTTile(@"arrow.clockwise", VDTToneAccent, VDTTileSide) forKey:@"iconImage"];
         [items addObject:respring];
         _specifiers = items;
     }
@@ -96,16 +96,18 @@
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     // PSListController may omit optional willDisplayCell on iOS 15.
     UITableViewCell *cell = [super tableView:tableView cellForRowAtIndexPath:indexPath];
-    VDTStyleCell(cell);
+    VDTStyleGroupedCell(cell, tableView, indexPath);
     if ([[[self specifierAtIndexPath:indexPath] propertyForKey:@"vdtExternalLink"] boolValue]) {
         UIImageView *arrow = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"arrow.up.right"
             withConfiguration:[UIImageSymbolConfiguration configurationWithTextStyle:UIFontTextStyleFootnote
                 scale:UIImageSymbolScaleMedium]]];
-        arrow.tintColor = UIColor.tertiaryLabelColor;
+        arrow.tintColor = VDTColorTertiary();
         cell.accessoryView = arrow;
     } else if ([cell.accessoryView isKindOfClass:UIImageView.class]) {
         cell.accessoryView = nil; // reused cell: drop the external-link arrow
     }
     return cell;
 }
+
+VDT_STYLED_TABLE_HOOKS(VDTAboutListController)
 @end

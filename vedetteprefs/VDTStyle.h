@@ -1,17 +1,25 @@
 #import <UIKit/UIKit.h>
+#import "VDTTheme.h"
+#import "VDTCardViews.h"
 
-// Cells that draw their own background (for example the standalone root
-// header) adopt this marker so VDTStyleCell leaves them untouched.
-@protocol VDTSelfStyledCell <NSObject>
-@end
+// Compatibility layer over VDTTheme / VDTCardViews. The VDTSelfStyledCell
+// protocol now lives in VDTCardViews.h.
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+// Brand accent (icon blue). Kept so every `tintColor = VDTAccentColor()`
+// follows the new palette.
 UIColor *VDTAccentColor(void);
-// Muted grey-blue used for informational tiles (About).
-UIColor *VDTSlateColor(void);
 UIImage *VDTSettingsSymbol(NSString *name);
-// Settings-style 29 pt icon: a continuous rounded square filled with color
-// and a white SF Symbol. Light and dark variants are registered for dynamic
-// colors; the image is always drawn as original, never tinted by the cell.
-UIImage *VDTIconTile(NSString *symbol, UIColor *color);
+// Deprecated: use VDTTile. Red maps to danger, grey to muted, anything else
+// to accent; the colour argument no longer paints a solid square.
+UIImage *VDTIconTile(NSString *symbol, UIColor *color) __attribute__((deprecated("use VDTTile")));
+// Transparent table over the static Vedette backdrop, brand separators.
 void VDTStyleTable(UITableView *table);
-void VDTStyleCell(UITableViewCell *cell);
+// Deprecated: cannot know the row's position in its group. Use
+// VDTStyleGroupedCell(cell, tableView, indexPath).
+void VDTStyleCell(UITableViewCell *cell) __attribute__((deprecated("use VDTStyleGroupedCell")));
+#ifdef __cplusplus
+}
+#endif

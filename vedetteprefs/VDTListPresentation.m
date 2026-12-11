@@ -47,6 +47,26 @@ NSString *VDTListExtensionSubtitleKey(NSString *identifier, NSDictionary *prefs)
     return cpuOwn ? @"Independent · Off" : @"Follows app";
 }
 
+NSUInteger VDTListEnabledRuleCount(VDTConfigType type, NSDictionary *prefs) {
+    NSDictionary *snapshot = [prefs isKindOfClass:[NSDictionary class]] ? prefs : getPrefs();
+    NSString *section = type == VDTConfigTypeApp ? @"appConfigs" : type == VDTConfigTypeDaemon ? @"daemonConfigs" : @"extensionConfigs";
+    NSString *key = type == VDTConfigTypeApp ? @"bundleIdentifier" : type == VDTConfigTypeDaemon ? @"daemonName" : @"extensionIdentifier";
+    NSMutableSet<NSString *> *identifiers = [NSMutableSet set];
+    for (NSString *name in @[section, @"memoryRules", @"jetsamRules"]) {
+        id rows = snapshot[name];
+        if (![rows isKindOfClass:[NSArray class]]) continue;
+        for (id row in (NSArray *)rows) {
+            if (![row isKindOfClass:[NSDictionary class]]) continue;
+            id identifier = ((NSDictionary *)row)[key];
+            if ([identifier isKindOfClass:[NSString class]] && [identifier length]) [identifiers addObject:identifier];
+        }
+    }
+    NSUInteger count = 0;
+    for (NSString *identifier in identifiers)
+        if (VDTListConfigurationEnabled(identifier, type, snapshot)) ++count;
+    return count;
+}
+
 static int VDTCompareListNames(size_t left, size_t right, void *context) {
     NSArray<PSSpecifier *> *rows = (__bridge NSArray *)context;
     NSString *leftName = rows[left].name ?: @"";
@@ -86,7 +106,9 @@ NSMutableArray<PSSpecifier *> *VDTGroupedListSpecifiers(
     for (size_t index = 0; index < count; ++index) {
         if (index == 0 || index == enabledCount) {
             PSSpecifier *group = [PSSpecifier emptyGroupSpecifier];
-            group.name = VDTLoc(localizationClass, index < enabledCount ? @"Enabled Configurations" : @"Other");
+            group.name = index < enabledCount
+                ? [NSString stringWithFormat:VDTLoc(localizationClass, @"Enabled · %lu"), (unsigned long)enabledCount]
+                : VDTLoc(localizationClass, @"Other");
             [result addObject:group];
         }
         [result addObject:rows[order[index]]];

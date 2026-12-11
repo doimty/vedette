@@ -589,6 +589,18 @@ void vdt_resource_reload(NSDictionary *prefs) {
     resourceControlError = 0;
     int error = 0; NSDictionary *request = resourceRead(VDT_NICE_REQUEST, &error);
     if (error == ENOENT) { resourcePaused = NO; resourceRestoreNonce = nil; }
+    else if (!error && [request[@"version"] isEqual:@1] && resourceText(request[@"boot"], 80) &&
+        resourceText(request[@"nonce"], 80) && resourceBoot && ![request[@"boot"] isEqual:resourceBoot]) {
+        // A removal request from an earlier boot cannot pause this boot (the
+        // nice coordinator applies the same rule): discard it and resume.
+        // Otherwise a package that stayed installed after a failed resume
+        // would keep every memory/reclaim rule disabled until reinstall.
+        VDTNiceStore store;
+        int removed = VDTNiceStoreOpen(VDTResourceStateDirectory().fileSystemRepresentation, 1, &store);
+        if (!removed) { removed = VDTNiceStoreRemove(&store, VDT_NICE_REQUEST); VDTNiceStoreClose(&store); }
+        resourcePaused = removed != 0; resourceRestoreNonce = nil;
+        if (removed) resourceControlError = removed;
+    }
     else if (error || ![request[@"version"] isEqual:@1] || ![request[@"boot"] isEqual:resourceBoot] ||
         !resourceText(request[@"nonce"], 80)) {
         resourcePaused = YES; resourceRestoreNonce = nil;

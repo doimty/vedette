@@ -55,6 +55,34 @@ static int restore(VDTNiceStore *store) {
     }
     return ETIMEDOUT;
 }
+// CPU limits have no durable journal: they live in the kernel per process and
+// in runningboardd's memory. Hand runningboardd a snapshot of the saved rules
+// and ask it to restore every matching process. It deletes the snapshot when
+// done, which is the acknowledgement this bounded wait observes.
+static int cpuRestoreForRemoval(void) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *prefs = PREFS_PATH, *snapshot = PREFS_PATH_TMP;
+    // No saved rules means Vedette cannot have applied a CPU limit.
+    if (![fm fileExistsAtPath:prefs]) return 0;
+    [fm removeItemAtPath:snapshot error:nil];
+    if (![fm copyItemAtPath:prefs toPath:snapshot error:nil]) return EIO;
+    if (notify_post(RESTORE_ALL_MONITORS_NN.UTF8String) != NOTIFY_STATUS_OK) {
+        [fm removeItemAtPath:snapshot error:nil];
+        return EIO;
+    }
+    double start = monotonic();
+    if (start < 0) return EIO;
+    for (unsigned attempt = 0; attempt < 80; ++attempt) {
+        if (![fm fileExistsAtPath:snapshot]) return 0;
+        double now = monotonic();
+        if (now < start || now - start >= 8.0) break;
+        struct timespec interval = {.tv_sec = 0, .tv_nsec = 100000000};
+        nanosleep(&interval, NULL);
+    }
+    // Never leave a stale snapshot that a later reset could misread.
+    [fm removeItemAtPath:snapshot error:nil];
+    return ETIMEDOUT;
+}
 static int resourceControl(BOOL removal) {
     NSString *boot = VDTNiceBootToken(), *nonce = NSUUID.UUID.UUIDString;
     if (!boot) return ENOTSUP;
@@ -96,13 +124,18 @@ static int resourceControl(BOOL removal) {
 int main(int argc, char **argv) {
     @autoreleasepool {
         if (getuid() != 0 || geteuid() != 0) { fprintf(stderr, "nice control requires root\n"); return 1; }
+        if (argc == 2 && !strcmp(argv[1], "cpu-restore-for-removal")) {
+            int error = cpuRestoreForRemoval();
+            if (error) fprintf(stderr, "CPU restoration not acknowledged (errno=%d); limits clear when each process exits\n", error);
+            return error ? 1 : 0;
+        }
         if (argc == 2 && (!strcmp(argv[1], "resource-restore-for-removal") || !strcmp(argv[1], "resource-resume"))) {
             int error = resourceControl(!strcmp(argv[1], "resource-restore-for-removal"));
             if (error) fprintf(stderr, "resource control failed (errno=%d); journal retained\n", error);
             return error ? 1 : 0;
         }
         if (argc != 2 || (strcmp(argv[1], "restore-for-removal") && strcmp(argv[1], "resume"))) {
-            fprintf(stderr, "usage: vedette-nicectl restore-for-removal|resume\n"); return 2;
+            fprintf(stderr, "usage: vedette-nicectl restore-for-removal|resume|resource-restore-for-removal|resource-resume|cpu-restore-for-removal\n"); return 2;
         }
         BOOL removal = !strcmp(argv[1], "restore-for-removal");
         VDTNiceStore store;

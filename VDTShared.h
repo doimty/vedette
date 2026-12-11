@@ -22,23 +22,37 @@ typedef NS_ENUM(NSUInteger, VDTViolationPolicy) {
 extern "C" {
 #endif
 
+// Saved preferences larger than this are never read for update or written.
+// Same bound as the nice/resource stores (VDT_NICE_STORE_LIMIT).
+#define VDT_PREFS_SIZE_LIMIT (2u * 1024u * 1024u)
+
+// Lenient display readers: a missing or unreadable file reads as empty.
 NSDictionary* getPrefs();
 NSDictionary* getTempPrefs();
 id valueForKey(NSString *key);
 id valueForKeyWithPrefs(NSString *key, NSDictionary *prefs);
-void setValueForKey(NSString *key, id value);
-void setValueForKeyWithPrefs(NSString *key, id value, NSDictionary *prefs);
+// Strict base for every read-modify-write: @{} only when the file does not
+// exist; nil (refuse to write) for unreadable, non-regular, oversized or
+// malformed settings, so a write can never replace rules it could not read.
+NSDictionary *VDTReadPreferencesForUpdate(void);
+// Checked atomic write of a complete preferences dictionary. Posts the
+// change notification only after the write succeeded.
+BOOL VDTWritePreferences(NSDictionary *prefs);
+// All writers return NO without writing or notifying when the existing
+// settings cannot be read safely or the write fails.
+BOOL setValueForKey(NSString *key, id value);
+BOOL setValueForKeyWithPrefs(NSString *key, id value, NSDictionary *prefs);
 id valueForProcessConfigKey(NSString *identifier, NSString *key, id defaultValue, VDTConfigType type);
 id valueForProcessConfigKeyWithPrefs(NSString *identifier, NSString *key, id defaultValue, VDTConfigType type, NSDictionary *prefs);
-void setValueForProcessConfigKey(NSString *identifier, NSString *key, id value, VDTConfigType type);
-void setValueForProcessConfigKeyWithPrefs(NSString *identifier, NSString *key, id value, VDTConfigType type, NSDictionary *prefs);
+BOOL setValueForProcessConfigKey(NSString *identifier, NSString *key, id value, VDTConfigType type);
+BOOL setValueForProcessConfigKeyWithPrefs(NSString *identifier, NSString *key, id value, VDTConfigType type, NSDictionary *prefs);
 // CPU field presence is independent of nice fields (including invalid values).
 BOOL VDTProcessConfigHasCPUFields(NSDictionary *entry);
 // Extension presence means CPU fields, not merely an extensionConfigs record.
 BOOL VDTHasProcessConfig(NSString *identifier, VDTConfigType type, NSDictionary *prefs);
 // App/Daemon: removes records. Extension: clears only CPU fields on every
 // matching record, preserving nice/unknown fields and all resource sections.
-void VDTRemoveProcessConfig(NSString *identifier, VDTConfigType type);
+BOOL VDTRemoveProcessConfig(NSString *identifier, VDTConfigType type);
 // Extension CPU Follow reports atomic save failure; no notification on failure.
 BOOL VDTRemoveExtensionCPUConfigReportingResult(NSString *identifier);
 
@@ -51,9 +65,8 @@ BOOL setValueForProcessResourceRuleKey(NSString *identifier, NSString *key, id v
 BOOL setValueForProcessResourceRuleKeyWithPrefs(NSString *identifier, NSString *key, id value, VDTConfigType type, NSString *sectionKey, NSDictionary *prefs);
 BOOL VDTHasProcessResourceRule(NSString *identifier, VDTConfigType type, NSString *sectionKey, NSDictionary *prefs);
 // Removes every matching record so inheritance can be restored deliberately.
-void VDTRemoveProcessResourceRule(NSString *identifier, VDTConfigType type, NSString *sectionKey);
+BOOL VDTRemoveProcessResourceRule(NSString *identifier, VDTConfigType type, NSString *sectionKey);
 
 #ifdef __cplusplus
 }
 #endif
-

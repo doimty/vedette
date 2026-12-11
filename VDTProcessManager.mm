@@ -22,6 +22,7 @@
 #include <math.h>
 #include <os/lock.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 #pragma mark - Thread-safe prefs storage
 
@@ -518,7 +519,10 @@ static NSDictionary *target_for_pid(pid_t pid,
                                     NSDictionary<NSString *, NSDictionary *> *extensionConfigsById,
                                     NSArray<NSDictionary *> *daemonConfigs,
                                     VDTResourceRuleMaps resourceMaps){
-    if (pid <= 0) return nil;
+    // launchd (pid 1) and the host runningboardd are never CPU/resource
+    // targets, matching the nice and resource-backend protection. A daemon
+    // rule named "runningboardd" or "launchd" therefore resolves to nothing.
+    if (pid <= 1 || pid == getpid()) return nil;
 
     char pathBuffer[PROC_PIDPATHINFO_MAXSIZE];
     BOOL hasExecutablePath = executable_path_for_pid(pid, pathBuffer, sizeof(pathBuffer));

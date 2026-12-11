@@ -36,4 +36,6 @@
 - (NSArray *)vdtAdvancedLinkSpecifiers;
 - (void)vdtHideDisabledParameterRows:(NSMutableArray *)specifiers;
 - (void)vdtSyncDisclosureForToggle:(PSSpecifier *)toggle;
+// Re-reads the saved-state chips shown in the centred page header.
+- (void)vdtRefreshHeader;
 @end

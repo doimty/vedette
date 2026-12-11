@@ -305,8 +305,16 @@ NSDictionary *VDTNiceMatchingStatusWithHost(NSString *identifier, VDTConfigType 
     NSDictionary *rule = VDTNiceEffectiveRule(identifier, type, host, prefs);
     for (NSString *field in @[@"identifier", @"type", @"value", @"valid", @"revision", @"enabled", @"requestedEnabled"])
         if (![row[field] isEqual:rule[field]]) return nil;
-    if (type == VDTConfigTypeExtension)
-        for (NSString *field in @[@"present", @"inherited", @"sourceType", @"sourceIdentifier", @"sourceRevision", @"containingAppIdentifier"])
+    if (type == VDTConfigTypeExtension) {
+        BOOL inherited = [rule[@"inherited"] boolValue];
+        for (NSString *field in @[@"present", @"inherited", @"sourceType", @"sourceIdentifier", @"sourceRevision", @"containingAppIdentifier"]) {
+            // An extension's OWN rule does not depend on its host. The runtime
+            // publishes rules that have no running target with an empty host,
+            // so comparing the host here would hide their invalid/protected/
+            // paused/store-error rows from the settings page.
+            if (!inherited && [field isEqual:@"containingAppIdentifier"]) continue;
             if (![row[field] isEqual:rule[field]]) return nil;
+        }
+    }
     return row;
 }

@@ -58,7 +58,11 @@ static inline BOOL VDTMigrateLegacyPrefsIfNeeded(void) {
     if (![legacy writeToFile:PREFS_PATH atomically:YES]) return NO;
     NSString *kept = [PREFS_PATH_LEGACY stringByAppendingPathExtension:@"migrated"];
     [fm removeItemAtPath:kept error:nil];
-    [fm moveItemAtPath:PREFS_PATH_LEGACY toPath:kept error:nil];
+    // If the rename fails, drop the legacy file instead: once PREFS_PATH exists
+    // it is the only source of truth, and a later reset that leaves no rules
+    // must never be able to migrate the old ones back in.
+    if (![fm moveItemAtPath:PREFS_PATH_LEGACY toPath:kept error:nil])
+        [fm removeItemAtPath:PREFS_PATH_LEGACY error:nil];
     return YES;
 }
 

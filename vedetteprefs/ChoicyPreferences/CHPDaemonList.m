@@ -34,7 +34,7 @@
 // every cold Settings launch. The result is cached under the mobile user's
 // Caches together with a cheap fingerprint of its sources; a matching
 // fingerprint skips the scan entirely. Pull to refresh always rescans.
-#define VDT_DAEMON_CACHE_SCHEMA 1
+#define VDT_DAEMON_CACHE_SCHEMA 2
 #define VDT_DAEMON_CACHE_LIMIT (8 * 1024 * 1024)
 
 static NSString *VDTDaemonCachePath(void) {
@@ -263,7 +263,9 @@ static NSArray *VDTDaemonDirectory(NSString *path, BOOL optional) {
 	for(NSURL* daemonPlistURL in daemonPlists)
 	{
 		NSDictionary* daemonDictionary = [NSDictionary dictionaryWithContentsOfURL:daemonPlistURL];
-		if (!daemonDictionary) return nil;
+		// One unreadable or malformed plist (often written by a third-party
+		// package) must not hide every daemon; skip just that entry.
+		if (![daemonDictionary isKindOfClass:NSDictionary.class]) continue;
 		
 		VDTDaemonInfo* info = [[VDTDaemonInfo alloc] init];
 
@@ -282,7 +284,10 @@ static NSArray *VDTDaemonDirectory(NSString *path, BOOL optional) {
 
 		info.plistIdentifier = [daemonPlistURL lastPathComponent].stringByDeletingPathExtension;
 
-		if(info.executablePath && [[NSFileManager defaultManager] fileExistsAtPath:info.executablePath] && ![info.plistIdentifier hasSuffix:@"Jetsam"] && ![info.plistIdentifier hasSuffix:@"SimulateCrash"] && ![info.plistIdentifier hasSuffix:@"_v2"]) //Filter out some useless entries
+		// Executables inside an .app bundle are resolved as Apps by the tweak,
+		// so a daemon rule for them could never match. SpringBoard is seeded above.
+		BOOL insideApp = [info.executablePath rangeOfString:@".app/" options:NSCaseInsensitiveSearch].location != NSNotFound;
+		if(info.executablePath && !insideApp && [[NSFileManager defaultManager] fileExistsAtPath:info.executablePath] && ![info.plistIdentifier hasSuffix:@"Jetsam"] && ![info.plistIdentifier hasSuffix:@"SimulateCrash"] && ![info.plistIdentifier hasSuffix:@"_v2"]) //Filter out some useless entries
 		{
 			if(![self daemonList:daemonListM containsDisplayName:info.displayName])
 			{

@@ -5,6 +5,7 @@
 #import "VDTListPresentation.h"
 #import "VDTLocalization.h"
 #import "VDTStyle.h"
+#import "VDTChipView.h"
 #import "VDTExtensionCatalog.h"
 
 // Private UIKit icon lookup, the same call AltList 9db09f9 uses for app rows.
@@ -21,7 +22,7 @@ static NSCache<NSString *, UIImage *> *VDTExtensionIconCache(void) {
 }
 
 static UIImage *VDTExtensionPlaceholderIcon(void) {
-    return VDTIconTile(@"puzzlepiece.extension.fill", UIColor.systemPurpleColor);
+    return VDTTile(@"puzzlepiece.extension.fill", VDTToneAccent, VDTTileSide);
 }
 
 @interface VDTExtensionListController ()
@@ -51,6 +52,7 @@ static UIImage *VDTExtensionPlaceholderIcon(void) {
     self.extensionSearch.obscuresBackgroundDuringPresentation = NO;
     self.extensionSearch.searchResultsUpdater = self;
     self.extensionSearch.searchBar.placeholder = VDTLoc(self.class, @"Search");
+    VDTStyleSearchBar(self.extensionSearch.searchBar);
     self.navigationItem.searchController = self.extensionSearch;
     self.navigationItem.hidesSearchBarWhenScrolling = YES;
 }
@@ -202,10 +204,10 @@ static UIImage *VDTExtensionPlaceholderIcon(void) {
     return retry;
 }
 
+// The status is drawn as a chip in cellForRow; the native value stays empty.
 - (id)previewStringForSpecifier:(PSSpecifier *)specifier {
-    NSString *identifier = [specifier propertyForKey:@"extensionIdentifier"];
-    NSDictionary *prefs = [specifier propertyForKey:@"vdtListPrefsSnapshot"] ?: getPrefs();
-    return VDTLoc(self.class, VDTListExtensionSubtitleKey(identifier, prefs));
+    (void)specifier;
+    return @"";
 }
 
 - (void)reloadExtensionRule:(NSString *)identifier {
@@ -222,7 +224,19 @@ static UIImage *VDTExtensionPlaceholderIcon(void) {
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [super tableView:tableView cellForRowAtIndexPath:indexPath];
-    VDTStyleCell(cell);
+    VDTStyleGroupedCell(cell, tableView, indexPath);
+    PSSpecifier *specifier = [self specifierAtIndexPath:indexPath];
+    NSString *identifier = [specifier propertyForKey:@"extensionIdentifier"];
+    if ([identifier isKindOfClass:NSString.class] && identifier.length) {
+        NSDictionary *prefs = [specifier propertyForKey:@"vdtListPrefsSnapshot"] ?: getPrefs();
+        NSString *key = VDTListExtensionSubtitleKey(identifier, prefs);
+        // "Independent · On" / "Follows app · On" are accent; every other
+        // saved state is neutral.
+        BOOL on = [key hasSuffix:@"· On"];
+        VDTApplyChipAccessory(cell, VDTLoc(self.class, key), on ? VDTToneAccent : VDTToneNeutral, YES);
+    }
     return cell;
 }
+
+VDT_STYLED_TABLE_HOOKS(VDTExtensionListController)
 @end
