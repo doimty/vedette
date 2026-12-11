@@ -61,7 +61,7 @@ workflows:
             make clean TARGET=iphone:clang:18.5:15.0 SYSROOT="$SDK"
             make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME="$scheme" PACKAGE_ARCH="$arch" TARGET=iphone:clang:18.5:15.0 SYSROOT="$SDK" 2>&1 | tee "out/build-$scheme.log"
             ! grep -qi 'incompatible arm64e' "out/build-$scheme.log"
-            deb="packages/com.doimty.vedette_${PACKAGE_VERSION}_${arch}.deb"
+            deb="$(ls packages/com.doimty.vedette_*_${arch}.deb | head -n 1)"; test -f "$deb"; echo "deb=$deb"
             "$PY" -B tests/canonicalize_nice_deb.py "$deb" "$scheme"
             dpkg-deb -f "$deb" Package Version Architecture
             cp "$deb" out/
