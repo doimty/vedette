@@ -25,7 +25,7 @@ UIColor *VDTDyn(UIColor *light, UIColor *dark) {
 VDT_TOKEN(VDTColorAccent, VDTDyn(VDTHex(0x0D5FD6, 1), VDTHex(0x6FB2FF, 1)))
 VDT_TOKEN(VDTColorAccentStrong, VDTDyn(VDTHex(0x0E65E3, 1), VDTHex(0x2F86F2, 1)))
 VDT_TOKEN(VDTColorText, VDTDyn(VDTHex(0x141A22, 1), VDTHex(0xEEF3F5, 1)))
-VDT_TOKEN(VDTColorCardPressed, VDTDyn(VDTHex(0xDCE7FA, 0.72), VDTHex(0x1C3566, 0.55)))
+VDT_TOKEN(VDTColorCardPressed, UIColor.systemGray4Color)
 VDT_TOKEN(VDTColorSeparator, VDTDyn(VDTHex(0xE2E7EF, 1), [UIColor colorWithWhite:1 alpha:0.06]))
 VDT_TOKEN(VDTColorIconGradientTop, VDTHex(0x419AFC, 1))
 VDT_TOKEN(VDTColorIconGradientBottom, VDTHex(0x0E65E3, 1))
@@ -61,18 +61,9 @@ UIColor *VDTColorTertiary(void) {
 }
 
 UIColor *VDTColorCard(void) {
-    static UIColor *color; static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        color = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
-            // Light: translucent white (no live blur: it made scrolling stutter
-            // and shifted colour row by row); opaque under Reduce Transparency.
-            if (traits.userInterfaceStyle != UIUserInterfaceStyleDark)
-                return [UIColor colorWithWhite:1 alpha:UIAccessibilityIsReduceTransparencyEnabled() ? 1 : 0.72];
-            // Reduce Transparency: the same colour composited, but opaque.
-            return UIAccessibilityIsReduceTransparencyEnabled() ? VDTHex(0x0E182C, 1) : VDTHex(0x14284E, 0.42);
-        }];
-    });
-    return color;
+    // System grouped palette (white / dark grey), opaque: translucent cards
+    // over the gradient backdrop were re-composited every frame and stuttered.
+    return UIColor.secondarySystemGroupedBackgroundColor;
 }
 
 UIColor *VDTWash(CGFloat dark, CGFloat light) {

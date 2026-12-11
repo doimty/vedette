@@ -94,7 +94,7 @@ static CGPathRef VDTCardPath(CGRect rect, CGFloat radius, BOOL top, BOOL bottom,
     // CGColor never follows the interface style: resolve on every layout.
     // One stroke colour for every position: a darker top row made the side
     // edges visibly step where the first row meets the next one.
-    _edge.strokeColor = [VDTWash(0.08, 0.16) resolvedColorWithTraitCollection:traits].CGColor;
+    _edge.strokeColor = UIColor.clearColor.CGColor;  // system look: no card outline
     _fill.fillColor = [(_pressed ? VDTColorCardPressed() : VDTColorCard()) resolvedColorWithTraitCollection:traits].CGColor;
     [CATransaction commit];
 }
@@ -244,15 +244,12 @@ static CGPathRef VDTCardPath(CGRect rect, CGFloat radius, BOOL top, BOOL bottom,
     UIColor *indigo = [UIColor.systemIndigoColor resolvedColorWithTraitCollection:traits];
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    _base.colors = dark
-        ? @[(id)VDTHex(0x0B0F17, 1).CGColor, (id)VDTHex(0x090C13, 1).CGColor, (id)VDTHex(0x070A10, 1).CGColor]
-        : @[(id)VDTHex(0xF6F8FC, 1).CGColor, (id)VDTHex(0xF0F4FA, 1).CGColor, (id)VDTHex(0xEAF0F8, 1).CGColor];
-    _glowA.colors = @[(id)[accent colorWithAlphaComponent:dark ? 0.14 : 0.10].CGColor,
-        (id)[accent colorWithAlphaComponent:0].CGColor];
-    _glowB.colors = @[(id)[indigo colorWithAlphaComponent:0.06].CGColor, (id)[indigo colorWithAlphaComponent:0].CGColor];
-    BOOL plain = UIAccessibilityIsReduceTransparencyEnabled();
-    _glowA.hidden = plain;
-    _glowB.hidden = plain;
+    (void)dark; (void)accent; (void)indigo;
+    // System grouped background, flat: no glows behind the cards.
+    CGColorRef page = [UIColor.systemGroupedBackgroundColor resolvedColorWithTraitCollection:traits].CGColor;
+    _base.colors = @[(__bridge id)page, (__bridge id)page, (__bridge id)page];
+    _glowA.hidden = YES;
+    _glowB.hidden = YES;
     [CATransaction commit];
 }
 
