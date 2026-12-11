@@ -245,7 +245,7 @@ static int writeStatusReceipt(VDTNiceStore *store, NSDictionary *receipt) {
             CFGetTypeID((__bridge CFTypeRef)stamp) == CFBooleanGetTypeID() ||
             !isfinite([stamp doubleValue]) || [stamp doubleValue] <= 0 ||
             [stamp doubleValue] >= 253402300800.0) return EFBIG;
-        NSMutableDictionary *fallback = [@{@"version": @1, @"boot": receipt[@"boot"],
+        NSMutableDictionary *fallback = [@{@"schema": @2, @"version": @1, @"boot": receipt[@"boot"],
             @"rules": @{}, @"statusError": @(EFBIG), @"updatedAt": stamp} mutableCopy];
         // Preserve the original receipt's identity; never stamp an old payload
         // with a newly queried boot-session UUID while degrading it.
@@ -570,8 +570,25 @@ static int writeStatusReceipt(VDTNiceStore *store, NSDictionary *receipt) {
         NSTimeInterval newestCheck = 0, oldestCheck = DBL_MAX;
         BOOL retryPending = NO;
         NSArray *group = groups[key] ?: @[];
-        row[@"outcomeCount"] = @(group.count);
-        for (NSDictionary *item in group) {
+        // Exited instances (a respring leaves the old SpringBoard behind) stay
+        // in outcomes as target-not-running. They are not instances of this
+        // check: counting them made one live target look like several, which
+        // dropped its readback and showed "not confirmed" in the UI.
+        NSMutableArray *live = [NSMutableArray array];
+        for (NSDictionary *item in group)
+            if (![@[@"target-not-running", @"gone"] containsObject:item[@"outcome"][@"state"] ?: @""])
+                [live addObject:item];
+        row[@"outcomeCount"] = @(live.count);
+        NSMutableArray *instances = [NSMutableArray array];
+        NSUInteger readbackCount = 0, failedCount = 0;
+        NSNumber *minimum = nil, *maximum = nil;
+        NSUInteger mismatchCount = 0;
+        BOOL batchComplete = YES;
+        NSMutableSet<NSString *> *liveKeys = [NSMutableSet set];
+        for (NSDictionary *item in live) [liveKeys addObject:item[@"key"]];
+        // Timestamps and retry also come from live instances, so a dead one
+        // cannot make the check look older; with none alive, keep the old ones.
+        for (NSDictionary *item in (live.count ? live : group)) {
             NSDictionary *outcome = item[@"outcome"]; NSString *current = outcome[@"state"];
             NSTimeInterval checked = [outcome[@"checkedAt"] doubleValue];
             if (checked > 0) { newestCheck = MAX(newestCheck, checked); oldestCheck = MIN(oldestCheck, checked); }
@@ -581,7 +598,27 @@ static int writeStatusReceipt(VDTNiceStore *store, NSDictionary *receipt) {
             BOOL failure = ![@[@"applied", @"restored", @"disabled", @"target-not-running"] containsObject:current];
             if (failure) { ++pendingCount; state = current; error = [outcome[@"error"] intValue]; sawFailure = YES; }
             else if (!sawFailure && ![current isEqual:@"target-not-running"]) state = current;
-            if (group.count == 1) {
+            if ([liveKeys containsObject:item[@"key"]]) {
+                NSDictionary *target = outcome[@"target"];
+                NSMutableDictionary *instance = [@{@"pid": target[VDTTargetPidKey] ?: @0,
+                    @"startSeconds": target[VDTTargetStartSecondsKey] ?: @0,
+                    @"startMicroseconds": target[VDTTargetStartMicrosecondsKey] ?: @0,
+                    @"path": target[VDTTargetExecutablePathKey] ?: target[VDTTargetProcCommKey] ?: @"",
+                    @"state": current, @"error": @([outcome[@"error"] intValue])} mutableCopy];
+                NSNumber *observed = outcome[@"observed"];
+                if (observed) {
+                    instance[@"observed"] = observed;
+                    if (outcome[@"observedAt"]) instance[@"observedAt"] = outcome[@"observedAt"];
+                    ++readbackCount;
+                    minimum = minimum ? @(MIN(minimum.intValue, observed.intValue)) : observed;
+                    maximum = maximum ? @(MAX(maximum.intValue, observed.intValue)) : observed;
+                    if (observed.intValue != [rule[@"value"] intValue]) ++mismatchCount;
+                }
+                if (failure) ++failedCount;
+                [instances addObject:instance];
+            }
+            if ((live.count ? live.count : group.count) == 1 &&
+                (live.count ? live.firstObject : group.firstObject) == item) {
                 for (NSString *field in @[@"observed", @"original", @"observedAt", @"writeCalls", @"evidence",
                                           @"driftCount", @"lastDriftValue", @"lastDriftAt"])
                     if (outcome[field]) row[field] = outcome[field];
@@ -591,6 +628,20 @@ static int writeStatusReceipt(VDTNiceStore *store, NSDictionary *receipt) {
                 row[@"startMicroseconds"] = target[VDTTargetStartMicrosecondsKey];
             }
         }
+        if (!live.count || !newestCheck || failedCount) batchComplete = NO;
+        row[@"feature"] = @"nice";
+        row[@"ruleKey"] = key;
+        row[@"configRevision"] = rule[@"revision"] ?: @"";
+        if (rule[@"value"]) row[@"targetValue"] = rule[@"value"];
+        row[@"checkWindow"] = @{@"startedAt": @(oldestCheck == DBL_MAX ? 0 : oldestCheck),
+            @"finishedAt": @(newestCheck), @"complete": @(batchComplete)};
+        row[@"instances"] = instances;
+        row[@"coverage"] = @{@"live": @(live.count), @"applied": @(appliedCount),
+            @"readback": @(readbackCount), @"failed": @(failedCount)};
+        if (readbackCount)
+            row[@"aggregates"] = @{@"allEqual": @(mismatchCount == 0 &&
+                readbackCount == live.count), @"min": minimum, @"max": maximum,
+                @"mismatchCount": @(mismatchCount)};
         NSUInteger restoring = 0;
         if (!enabled || paused) for (NSDictionary *entry in records.allValues)
             if ([ruleKey(entry[@"target"]) isEqual:key]) ++restoring;
@@ -607,10 +658,20 @@ static int writeStatusReceipt(VDTNiceStore *store, NSDictionary *receipt) {
         if (newestCheck > 0) { row[@"checkedAt"] = @(newestCheck); row[@"oldestCheckedAt"] = @(oldestCheck); }
         rows[key] = row;
     }
-    NSDictionary *receipt = VDTNiceReceiptWithBootSession(@{@"version": @1, @"boot": boot, @"rules": rows,
+    NSDictionary *receipt = VDTNiceReceiptWithBootSession(@{@"schema": @2, @"version": @1, @"boot": boot, @"rules": rows,
         @"recordCount": @(records.count), @"pendingRestoreCount": @(totalPendingRestore),
         @"paused": @(paused), @"restoreNonce": restoreNonce ?: @"", @"storeError": @(loadError),
         @"updatedAt": @(NSDate.date.timeIntervalSince1970)});
+    NSString *bootSession = receipt[@"bootSession"];
+    NSMutableDictionary *completedRows = [NSMutableDictionary dictionaryWithCapacity:rows.count];
+    for (NSString *key in rows) {
+        NSMutableDictionary *row = [rows[key] mutableCopy];
+        row[@"bootSession"] = bootSession ?: @"";
+        completedRows[key] = row;
+    }
+    NSMutableDictionary *completedReceipt = [receipt mutableCopy];
+    completedReceipt[@"rules"] = completedRows;
+    receipt = completedReceipt;
     int error = writeStatusReceipt(&store, receipt);
     if (!error) {
         receiptDirty = NO;

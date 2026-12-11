@@ -286,6 +286,42 @@ static void resourceRow(NSDictionary *target, NSString *state, NSDictionary *det
         sides[side] = resourceSideReceipt(worst ?: row, side);
     }
     if (instances.count > 1) aggregate[@"sideReceipts"] = sides;
+    // Readback schema v2: every live instance with its own readback, and per
+    // side how many of them read back exactly what was asked for.
+    NSMutableArray *liveInstances = [NSMutableArray arrayWithCapacity:ordered.count];
+    NSMutableDictionary *readback = [NSMutableDictionary dictionary];
+    for (NSString *side in @[@"memory", @"priority"]) {
+        NSString *observedKey = [side stringByAppendingString:@"Observed"];
+        NSUInteger observedCount = 0, mismatchCount = 0;
+        for (NSString *key in ordered) {
+            NSDictionary *candidate = instances[key];
+            id observed = candidate[observedKey];
+            if (!observed) continue;
+            ++observedCount;
+            // Match the way apply itself judged the readback (its evidence),
+            // not a raw compare: memory pairs and jetsam bands are normalized there.
+            NSString *evidence = candidate[[side stringByAppendingString:@"Evidence"]];
+            BOOL matched = [evidence isEqual:@"written-verified"] || [evidence isEqual:@"matched-without-set"] ||
+                ([candidate[side] isEqual:@"restored"] && [evidence isEqual:@"read-before-execution"]);
+            if (!matched) ++mismatchCount;
+        }
+        readback[side] = @{@"live": @(ordered.count), @"readback": @(observedCount),
+            @"mismatchCount": @(mismatchCount),
+            @"allEqual": @(ordered.count > 0 && observedCount == ordered.count && mismatchCount == 0)};
+    }
+    for (NSString *key in ordered) {
+        NSDictionary *candidate = instances[key];
+        NSMutableDictionary *entry = [NSMutableDictionary dictionary];
+        for (NSString *field in @[@"pid", @"startSeconds", @"startMicroseconds", @"state", @"checkedAt",
+                                  @"memory", @"memoryObserved", @"memoryObservedAt", @"memoryTarget",
+                                  @"priority", @"priorityObserved", @"priorityObservedAt", @"priorityTarget"])
+            if (candidate[field]) entry[field] = candidate[field];
+        [liveInstances addObject:entry];
+    }
+    aggregate[@"schema"] = @2;
+    aggregate[@"ruleKey"] = key;
+    aggregate[@"instances"] = liveInstances;
+    aggregate[@"readback"] = readback;
     if (resourceCheckBatch) {
         aggregate[@"checkBatch"] = @(resourceCheckBatch);
         aggregate[@"summaries"] = @{@"memory": resourceSummary(instances, @"memory"),

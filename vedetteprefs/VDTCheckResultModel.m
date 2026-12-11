@@ -348,6 +348,18 @@ static NSDictionary *VDTCheckRow(NSString *title, NSDictionary *rule, NSDictiona
         else if ([evidence isEqual:@"written-verified"]) stateKey = @"Write readback confirmed";
     } else if (([stateKey isEqual:@"Nice state restored"] || [stateKey isEqual:@"Recorded values restored"]) && !hasObserved)
         stateKey = @"Reported restored; readback missing";
+    // Readback schema v2: a multi-instance nice rule carries every live
+    // instance's readback, so it can confirm all of them instead of none.
+    NSDictionary *niceCoverage = nice ? VDTCheckDictionary(receipt[@"coverage"]) : nil;
+    NSDictionary *niceAggregates = nice ? VDTCheckDictionary(receipt[@"aggregates"]) : nil;
+    NSNumber *niceLive = VDTCheckInteger(niceCoverage[@"live"]), *niceRead = VDTCheckInteger(niceCoverage[@"readback"]);
+    NSNumber *niceMismatch = VDTCheckInteger(niceAggregates[@"mismatchCount"]) ?: @0;
+    BOOL niceAll = nice && multiple && niceLive && niceRead && niceLive.longLongValue > 1 &&
+        niceRead.longLongValue <= niceLive.longLongValue && niceMismatch.longLongValue <= niceRead.longLongValue &&
+        [VDTCheckString(receipt[@"state"]) isEqual:@"applied"] && VDTCheckRuleMatches(receipt, rule);
+    long long niceMatched = niceAll ? niceRead.longLongValue - niceMismatch.longLongValue : 0;
+    BOOL niceAllConfirmed = niceAll && niceMatched == niceLive.longLongValue;
+    if (niceAllConfirmed && [stateKey isEqual:@"Reported applied; readback missing"]) stateKey = @"Rule readback matched";
     if (nice && !VDTCheckRuleMatches(receipt, rule)) stateKey = @"Receipt belongs to earlier settings";
     if (unavailable) stateKey = @"Saved settings unavailable";
     else if (invalid) stateKey = @"Incomplete settings";
@@ -365,7 +377,12 @@ static NSDictionary *VDTCheckRow(NSString *title, NSDictionary *rule, NSDictiona
     if (unavailable) compactState = @"Saved settings unavailable";
     else if (invalid) { /* Unknown settings cannot confirm any current result. */ }
     else if (localPending) compactState = @"Checking…";
-    else if (resourceSummary.present) {
+    else if (niceAll && !paused && !off && niceMatched > 0) {
+        compactState = niceAllConfirmed ? @"Confirmed" : @"Not confirmed";
+        compactTone = niceAllConfirmed ? @"ok" : niceMismatch.longLongValue ? @"warning" : @"neutral";
+        compactDisplay = [NSString stringWithFormat:VDTCheckText(localize,
+            niceAllConfirmed ? @"Confirmed (%@/%@)" : @"Partly confirmed (%@/%@)"), @(niceMatched), niceLive];
+    } else if (resourceSummary.present) {
         if (resourceSummary.valid && !historical) {
             VDTResourceSummaryCounts counts = resourceSummary.counts;
             NSNumber *confirmed = @(VDTResourceSummaryConfirmedCount(counts)), *total = @(counts.total);
@@ -399,7 +416,7 @@ static NSDictionary *VDTCheckRow(NSString *title, NSDictionary *rule, NSDictiona
     if (!compactDisplay) compactDisplay = VDTCheckText(localize, compactState);
     NSString *timestamp = VDTCheckTime(receipt, nice, localize);
     NSString *scope = VDTCheckText(localize, @"Instance scope not recorded");
-    if (resourceSummary.valid && !unavailable && !invalid) scope = VDTCheckText(localize, @"Identified instances in this check only");
+    if ((resourceSummary.valid || niceAll) && !unavailable && !invalid) scope = VDTCheckText(localize, @"Identified instances in this check only");
     else if (multiple) scope = VDTCheckText(localize, nice ? @"Multiple instances; individual readbacks unavailable"
         : @"Multiple instances; selected instance only");
     else if (count && count.longLongValue == 1) scope = VDTCheckText(localize, @"One recorded instance");

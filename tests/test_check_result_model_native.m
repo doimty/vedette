@@ -278,6 +278,15 @@ int main(void) {
         NSMutableDictionary *many=[nice mutableCopy]; many[@"targetCount"]=@2;
         rows=project(many,nil,nil,base);
         REQ("nice-no-aggregate-value", contains(rows[0][@"summary"],@"Last read back: Not recorded") && contains(rows[0][@"scope"],@"individual readbacks unavailable"));
+        NSMutableDictionary *v2=[many mutableCopy]; v2[@"targetCount"]=@3; v2[@"outcomeCount"]=@3;
+        v2[@"coverage"]=@{@"live":@3,@"applied":@3,@"readback":@3,@"failed":@0};
+        v2[@"aggregates"]=@{@"allEqual":@YES,@"min":@10,@"max":@10,@"mismatchCount":@0};
+        rows=project(v2,nil,nil,base);
+        REQ("nice-v2-all-confirmed", contains(rows[0][@"compactState"],@"Confirmed") && [rows[0][@"compactTone"] isEqual:@"ok"] &&
+            contains(rows[0][@"compactState"],@"3/3") && contains(rows[0][@"scope"],@"Identified instances"));
+        v2[@"aggregates"]=@{@"allEqual":@NO,@"min":@5,@"max":@10,@"mismatchCount":@1};
+        rows=project(v2,nil,nil,base);
+        REQ("nice-v2-mismatch", ![rows[0][@"compactTone"] isEqual:@"ok"] && contains(rows[0][@"compactState"],@"2/3"));
         NSDictionary *oldNice=project(nice,nil,nil,base)[0];
         NSMutableDictionary *localCheck=[nice mutableCopy]; localCheck[@"localPending"]=@YES; localCheck[@"receiptUpdatedAt"]=@1700001000;
         rows=project(localCheck,nil,nil,base);
