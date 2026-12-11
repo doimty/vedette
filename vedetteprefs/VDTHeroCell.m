@@ -57,7 +57,8 @@ PSSpecifier *VDTHeroSpecifier(void) {
     self.vdtBrandIcon.contentMode = UIViewContentModeScaleAspectFill;
     self.vdtBrandIcon.layer.cornerRadius = 14;
     self.vdtBrandIcon.layer.cornerCurve = kCACornerCurveContinuous;
-    self.vdtBrandIcon.layer.borderWidth = 1;
+    // No layer border: the PNG carries its own squircle, whose corner is rounder than any
+    // CALayer radius, so a border drew a translucent ring outside the art at the corners.
     self.vdtBrandIcon.clipsToBounds = YES;
     // 512 px source: the 28/56/84 px PNGs are list-icon sizes and blur at hero size.
     UIImage *brand = [UIImage imageNamed:@"Vedette512" inBundle:[NSBundle bundleForClass:self.class]
@@ -154,7 +155,6 @@ PSSpecifier *VDTHeroSpecifier(void) {
     self.titleRow.alignment = large ? UIStackViewAlignmentLeading : UIStackViewAlignmentCenter;
     UITraitCollection *traits = self.traitCollection;
     BOOL dark = traits.userInterfaceStyle == UIUserInterfaceStyleDark;
-    self.vdtBrandIcon.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.25].CGColor;
     self.iconShadow.layer.shadowColor = [VDTColorAccentStrong() resolvedColorWithTraitCollection:traits].CGColor;
     self.iconShadow.layer.shadowOpacity = dark ? 0.40 : 0.25;
     UIColor *dot = [VDTToneColor(self.statusTone) resolvedColorWithTraitCollection:traits];
