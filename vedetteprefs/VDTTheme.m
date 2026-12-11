@@ -169,25 +169,8 @@ UIFont *VDTFont(VDTTextRole role) {
             size = 16; weight = UIFontWeightSemibold; style = UIFontTextStyleBody; maximum = 24; break;
     }
     // Plain system font only: never monospaced, monospacedDigit or rounded.
-    UIFont *font = [UIFont systemFontOfSize:size weight:weight];
-    // When the system language is not Simplified Chinese, Han characters in
-    // our zh-Hans strings fall back to Japanese glyph forms (值 drawn as 値).
-    // Put PingFang SC first in the cascade while the zh-Hans strings are used.
-    static BOOL useSimplifiedHan;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        Class owner = NSClassFromString(@"VDTRootListController");
-        NSBundle *bundle = owner ? [NSBundle bundleForClass:owner] : NSBundle.mainBundle;
-        useSimplifiedHan = [bundle.preferredLocalizations.firstObject hasPrefix:@"zh-Hans"];
-    });
-    if (useSimplifiedHan) {
-        UIFontDescriptor *pingFang = [UIFontDescriptor fontDescriptorWithName:@"PingFangSC-Regular" size:size];
-        UIFontDescriptor *descriptor = [font.fontDescriptor fontDescriptorByAddingAttributes:@{
-            UIFontDescriptorCascadeListAttribute : @[pingFang],
-        }];
-        font = [UIFont fontWithDescriptor:descriptor size:size] ?: font;
-    }
-    return [[UIFontMetrics metricsForTextStyle:style] scaledFontForFont:font maximumPointSize:maximum];
+    return [[UIFontMetrics metricsForTextStyle:style]
+        scaledFontForFont:[UIFont systemFontOfSize:size weight:weight] maximumPointSize:maximum];
 }
 
 static UIColor *VDTTileGlyphColor(VDTTone tone) {
