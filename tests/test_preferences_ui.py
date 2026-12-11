@@ -21,9 +21,69 @@ DYNAMIC_KEYS = {'Project source', 'Search', 'Follow containing app memory',
                 'Unable to load App extensions.', 'Unable to load Daemons.',
                 'Refresh failed. Showing the previous list.'}
 
+# These backend bug fixes were reviewed together with the UI change. Pin their
+# exact committed bytes, then project the pre-fix source through the historical
+# packaging chain. Any later edit to a frozen backend file fails first.
+REVIEWED_CORE_BASE = '7412ef9806927d65646eb93bde88f1d266c01888'
+REVIEWED_CORE_REVISION = '9ba33e3f7402d1c142e40853832b983997747512'
+REVIEWED_CORE_PATHS = frozenset({
+    'VDTNiceRuntime.mm', 'VDTNiceShared.mm', 'VDTProcessManager.mm',
+    'VDTResourceRuntime.mm', 'Vedette.xm', 'layout/DEBIAN/prerm',
+    'layout-rootless/DEBIAN/prerm', 'nicectl/main.mm',
+})
+REVIEWED_PREFS_PATHS = frozenset({
+    'vedetteprefs/ChoicyPreferences/CHPDaemonList.m',
+})
+REFRESHED_ENGLISH_OVERRIDES = {
+    'Process rules',
+    'Remove saved rules and request restoration of system CPU limits.',
+    'Enable CPU limits',
+    'Check / retry nice',
+    'Reclaim short',
+    'list.separator',
+}
+
+
+def strip_strings_comments(content):
+    result = []
+    index = 0
+    quoted = False
+    escaped = False
+    while index < len(content):
+        character = content[index]
+        if quoted:
+            result.append(character)
+            if escaped:
+                escaped = False
+            elif character == '\\':
+                escaped = True
+            elif character == '"':
+                quoted = False
+            index += 1
+        elif character == '"':
+            quoted = True
+            result.append(character)
+            index += 1
+        elif content.startswith('/*', index):
+            end = content.find('*/', index + 2)
+            assert end >= 0, 'unterminated strings comment'
+            result.append('\n' * content[index:end].count('\n'))
+            index = end + 2
+        elif content.startswith('//', index):
+            end = content.find('\n', index + 2)
+            if end < 0:
+                break
+            result.append('\n')
+            index = end + 1
+        else:
+            result.append(character)
+            index += 1
+    assert not quoted, 'unterminated strings literal'
+    return ''.join(result)
+
 
 def read_strings(path):
-    content = path.read_text()
+    content = strip_strings_comments(path.read_text())
     pattern = r'("(?:[^"\\]|\\.)*")\s*=\s*("(?:[^"\\]|\\.)*")\s*;'
     pairs = re.findall(pattern, content)
     if re.sub(pattern, '', content).strip():
@@ -37,26 +97,44 @@ def read_strings(path):
     return result
 
 
-def validate_keys(required, english, chinese):
+def validate_keys(required, english, chinese, require_english_fallback=True):
     assert set(english) == set(chinese), 'language keys differ'
     assert required <= set(english), 'missing UI translations'
     for key in english:
-        assert english[key] == key, 'English fallback differs'
+        assert english[key], 'empty English fallback'
+        if require_english_fallback:
+            assert english[key] == key, 'English fallback differs'
         assert chinese[key], 'empty translation'
         assert re.findall(r'%(?:\d+\$)?(?:@|lu|ld|d|u)', key) == re.findall(
             r'%(?:\d+\$)?(?:@|lu|ld|d|u)', chinese[key]), 'format placeholder mismatch'
-
-
 class PreferencesUIContracts(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.en = read_strings(PREFS / 'Resources/en.lproj/Localizable.strings')
-        cls.zh = read_strings(PREFS / 'Resources/zh-Hans.lproj/Localizable.strings')
+        cls.base_en = read_strings(PREFS / 'Resources/en.lproj/Localizable.strings')
+        cls.base_zh = read_strings(PREFS / 'Resources/zh-Hans.lproj/Localizable.strings')
+        cls.refreshed_en = read_strings(PREFS / 'Resources/en.lproj/VedetteUI.strings')
+        cls.refreshed_zh = read_strings(PREFS / 'Resources/zh-Hans.lproj/VedetteUI.strings')
+        cls.en = {**cls.base_en, **cls.refreshed_en}
+        cls.zh = {**cls.base_zh, **cls.refreshed_zh}
         cls.sources = '\n'.join(p.read_text() for p in PREFS.rglob('*.m'))
         cls.required = set(re.findall(r'VDTLoc\([^,]+,\s*@"([^"\n]+)"\)', cls.sources)) | DYNAMIC_KEYS
 
     def test_localization_keys_and_placeholders(self):
-        validate_keys(self.required, self.en, self.zh)
+        for table, english, chinese in (
+            ('Localizable', self.base_en, self.base_zh),
+            ('VedetteUI', self.refreshed_en, self.refreshed_zh),
+        ):
+            with self.subTest(table=table):
+                self.assertEqual(set(english), set(chinese), table + ' language keys differ')
+        validate_keys(self.required, self.en, self.zh, require_english_fallback=False)
+        # Existing fallbacks remain byte-for-byte identical; only the new table
+        # intentionally contains the refreshed, shorter English wording.
+        for key, value in self.base_en.items():
+            self.assertEqual(value, key, 'English fallback differs')
+        self.assertEqual(
+            {key for key, value in self.refreshed_en.items() if value != key},
+            REFRESHED_ENGLISH_OVERRIDES,
+        )
 
     def test_ui_polish_chinese_copy(self):
         self.assertEqual(self.zh['Search'], '搜索')
@@ -73,13 +151,13 @@ class PreferencesUIContracts(unittest.TestCase):
         broken = dict(self.zh)
         del broken['Enable Vedette']
         with self.assertRaises(AssertionError):
-            validate_keys(self.required, self.en, broken)
+            validate_keys(self.required, self.en, broken, require_english_fallback=False)
 
     def test_broken_format_is_rejected(self):
         broken = dict(self.zh)
         broken['Failed to reset. %@'] = '错误'
         with self.assertRaises(AssertionError):
-            validate_keys(self.required, self.en, broken)
+            validate_keys(self.required, self.en, broken, require_english_fallback=False)
 
     def test_bundle_languages(self):
         info = plistlib.loads((PREFS / 'Resources/Info.plist').read_bytes())
@@ -93,7 +171,13 @@ class PreferencesUIContracts(unittest.TestCase):
             if name.startswith('vedetteprefs/') or name.startswith('tests/'):
                 continue
             expected = subprocess.check_output(['git', 'show', BASELINE + ':' + name], cwd=ROOT)
-            actual = projected_bytes(name)
+            if name in REVIEWED_CORE_PATHS:
+                reviewed = subprocess.check_output(['git', 'show', REVIEWED_CORE_REVISION + ':' + name], cwd=ROOT)
+                self.assertEqual((ROOT / name).read_bytes(), reviewed, 'unreviewed core change: ' + name)
+                candidate = subprocess.check_output(['git', 'show', REVIEWED_CORE_BASE + ':' + name], cwd=ROOT)
+            else:
+                candidate = (ROOT / name).read_bytes()
+            actual = projected_bytes(name, candidate)
             # The candidate first reverses exact reviewed additions to release,
             # then the unchanged historical delta chain to the real UI21 blob.
             self.assertEqual(actual, baseline_bytes(name, APPEX_BASE), name)
@@ -139,26 +223,38 @@ class PreferencesUIContracts(unittest.TestCase):
                 self.assertEqual(actual, expected, name)
         for name in ['vedetteprefs/Makefile', 'vedetteprefs/ChoicyPreferences/CHPDaemonList.m']:
             expected = subprocess.check_output(['git', 'show', BASELINE + ':' + name], cwd=ROOT)
-            self.assertEqual(projected_bytes(name), expected, name)
+            if name in REVIEWED_PREFS_PATHS:
+                reviewed = subprocess.check_output(['git', 'show', REVIEWED_CORE_REVISION + ':' + name], cwd=ROOT)
+                self.assertEqual((ROOT / name).read_bytes(), reviewed, 'unreviewed prefs change: ' + name)
+                candidate = subprocess.check_output(['git', 'show', REVIEWED_CORE_BASE + ':' + name], cwd=ROOT)
+            else:
+                candidate = (ROOT / name).read_bytes()
+            self.assertEqual(projected_bytes(name, candidate), expected, name)
 
     def test_native_cards_not_global_appearance(self):
         for path in ['VDTRootListController.m', 'VDTProcessConfiguration.m', 'VDTAboutListController.m',
                      'VDTApplicationListSubcontrollerController.m', 'ChoicyPreferences/CHPListController.m']:
             self.assertIn('tableViewStyle { return UITableViewStyleInsetGrouped; }', (PREFS / path).read_text())
         self.assertNotIn(' appearance]', self.sources)
-        # Both pages use the inline header cell (icon left, text right);
-        # the root page's standalone centred header took too much space.
-        for name, factory in (('VDTRootListController.m', 'VDTHeaderSpecifier('),
+        # The root page uses its native hero card; the process page keeps the
+        # inline header card. Both remain table rows, never tableHeaderView.
+        for name, factory in (('VDTRootListController.m', 'VDTHeroSpecifier('),
                               ('VDTProcessConfiguration.m', 'VDTHeaderSpecifier(')):
             source = (PREFS / name).read_text()
             self.assertIn(factory, source)
             self.assertIn('return UITableViewAutomaticDimension;', source)
             self.assertNotIn('tableHeaderView', source)
+        self.assertIn('[hero setProperty:VDTHeroCell.class forKey:@"cellClass"];',
+                      (PREFS / 'VDTHeroCell.m').read_text())
+        self.assertIn('[header setProperty:VDTHeaderCell.class forKey:@"cellClass"];',
+                      (PREFS / 'VDTHeaderCell.m').read_text())
         header = (PREFS / 'VDTHeaderCell.m').read_text()
-        self.assertIn('scaledFontForFont:', header)
+        self.assertIn('self.brandTitle.font = VDTFont(VDTTextPageTitle);', header)
+        self.assertIn('self.brandTitle.adjustsFontForContentSizeCategory = YES;', header)
         self.assertNotIn('tableWidth - 40', header)
-        self.assertIn('row.bottomAnchor', header)
-        self.assertIn('label.numberOfLines = 0', header)
+        self.assertIn('[self.column.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-16]', header)
+        self.assertIn('self.brandTitle.numberOfLines = 2;', header)
+        self.assertNotRegex(self.sources, r'monospaced(?:Digit)?SystemFont|fontWithName:@"(?:Courier|Menlo)')
 
     def test_list_identity_and_query_wiring(self):
         app = (PREFS / 'VDTApplicationListSubcontrollerController.m').read_text()
@@ -200,7 +296,8 @@ class PreferencesUIContracts(unittest.TestCase):
         for key in ('enabled', 'percentage', 'interval', 'violationPolicy', 'applicationIdentifier', 'daemonName'):
             self.assertIn('@"' + key + '"', source)
         self.assertIn('setProperty:@NO forKey:@"default"', source)
-        self.assertIn('setValueForProcessConfigKey([self validIdentifier], key, value, [self configurationType])', source)
+        self.assertIn('VDTSetProcessConfigValueChecked([self validIdentifier], key, value, [self configurationType])', source)
+        self.assertNotIn('setValueForProcessConfigKey([self validIdentifier], key, value, [self configurationType])', source)
         self.assertIn('@[VDTLoc(self.class, @"Terminate"), VDTLoc(self.class, @"Throttle")]', source)
 
     def test_no_new_polling_or_network(self):
