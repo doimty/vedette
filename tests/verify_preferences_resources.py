@@ -42,7 +42,7 @@ def verify(package):
     assert b'VDTProbeRecordImpl' not in tweak.read_bytes(), 'Release diagnostic-only logger remains in injected library'
     for marker in (b'extensionConfigs', b'extensionIdentifier'):
         assert marker in binary and marker in tweak.read_bytes(), 'Missing extension storage/backend marker: ' + repr(marker)
-    for symbol in (b'VDTHeaderCell', b'VDTAboutListController', b'VDTApplicationListSubcontrollerController', b'VDTDaemonListController', b'vdtHeader', 'Enabled · %lu'.encode(), b'VDTActionListController', b'VDTExtensionListController'):
+    for symbol in (b'VDTHeaderCell', b'VDTAboutListController', b'VDTApplicationListSubcontrollerController', b'VDTDaemonListController', b'vdtHeader', b'vdtCountType', b'VDTActionListController', b'VDTExtensionListController'):
         assert symbol in binary, 'Missing UI implementation marker: ' + repr(symbol)
     for name in (b'CHPDaemonListController', b'CHPDaemonInfo', b'CHPDaemonList', b'CHPListController', b'CHPDaemonListObserver'):
         assert name + b'\x00' not in binary, 'Legacy Choicy runtime metadata remains: ' + repr(name)
