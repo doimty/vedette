@@ -52,14 +52,9 @@ void VDTStyleSearchBar(UISearchBar *searchBar);
 }
 #endif
 
-// Shared per-controller table hooks: re-apply the card after Preferences
-// configures a cell, and style section captions and footers. CLS is the
+// Shared per-controller table hooks: style section captions and footers. CLS is the
 // implementing class, used to ask whether its superclass implements a hook.
 #define VDT_STYLED_TABLE_HOOKS(CLS) \
-- (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath { \
-    if ([[CLS superclass] instancesRespondToSelector:_cmd]) [super tableView:tableView willDisplayCell:cell forRowAtIndexPath:indexPath]; \
-    VDTStyleGroupedCell(cell, tableView, indexPath); \
-} \
 - (void)tableView:(UITableView *)tableView willDisplayHeaderView:(UIView *)view forSection:(NSInteger)section { \
     if ([[CLS superclass] instancesRespondToSelector:_cmd]) [super tableView:tableView willDisplayHeaderView:view forSection:section]; \
     VDTStyleSectionHeaderView(view); \
