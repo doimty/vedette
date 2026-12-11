@@ -391,17 +391,21 @@ static UITextField *VDTFindTextField(UIView *view) {
     BOOL shown = [_specifiers containsObject:rows.firstObject];
     BOOL on = [self vdtToggleIsOn:toggle];
     if (on == shown) return;
-    // Rows that used to be first/last in their card are not reconfigured by
-    // the insertion; recompute every visible card once the update settles.
+    // Crossfade the whole table instead of row insert/delete animations:
+    // rows faded in place while the footer jumped, splitting the card.
     __weak typeof(self) weakSelf = self;
-    [CATransaction begin];
-    [CATransaction setCompletionBlock:^{
-        VDTProcessConfiguration *strongSelf = weakSelf;
-        [strongSelf vdtRedecorateVisibleCells];
-    }];
-    if (on) [self insertContiguousSpecifiers:rows afterSpecifier:toggle animated:YES];
-    else [self removeContiguousSpecifiers:rows animated:YES];
-    [CATransaction commit];
+    [UIView transitionWithView:self.table duration:0.25
+        options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction
+        animations:^{
+            VDTProcessConfiguration *strongSelf = weakSelf;
+            if (!strongSelf) return;
+            if (on) [strongSelf insertContiguousSpecifiers:rows afterSpecifier:toggle animated:NO];
+            else [strongSelf removeContiguousSpecifiers:rows animated:NO];
+            [strongSelf vdtRedecorateVisibleCells];
+        } completion:^(BOOL finished) {
+            (void)finished;
+            [weakSelf vdtRedecorateVisibleCells];
+        }];
 }
 
 - (void)vdtRedecorateVisibleCells {
