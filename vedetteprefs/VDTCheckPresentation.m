@@ -20,6 +20,7 @@ NSArray<NSDictionary *> *VDTCheckPresentationSections(NSDictionary *model, BOOL 
         if (![raw isKindOfClass:NSDictionary.class]) continue;
         NSDictionary *field = raw;
         NSString *identifier = [field[@"id"] isKindOfClass:NSString.class] ? field[@"id"] : @"";
+        if (diagnostics && [field[@"empty"] isEqual:@YES]) continue; // never recorded: no row
         // The result screen stays deliberately short: status, target, readback.
         // Every other saved field is still reachable in the diagnostic screen.
         if ([resultIDs containsObject:identifier]) { if (!diagnostics) [result addObject:field]; }
@@ -30,6 +31,7 @@ NSArray<NSDictionary *> *VDTCheckPresentationSections(NSDictionary *model, BOOL 
             if (![raw isKindOfClass:NSDictionary.class]) continue;
             NSDictionary *field = raw;
             NSString *identifier = [field[@"id"] isKindOfClass:NSString.class] ? field[@"id"] : @"";
+            if ([field[@"empty"] isEqual:@YES]) continue; // never recorded: no row
             NSMutableArray *destination = [identityIDs containsObject:identifier] ? identity :
                 [executionIDs containsObject:identifier] ? execution : coverage;
             [destination addObject:field];

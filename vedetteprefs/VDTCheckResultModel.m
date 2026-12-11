@@ -260,8 +260,9 @@ static VDTCheckSummary VDTCheckResourceSummary(NSDictionary *receipt, NSString *
 }
 static NSDictionary *VDTCheckField(NSString *identifier, NSString *label, NSString *value,
     NSString *tone, VDTCheckLocalizer localize) {
+    // "empty" lets the diagnostic screen skip fields this receipt never recorded.
     return @{@"id": identifier, @"label": VDTCheckText(localize, label),
-        @"value": value ?: VDTCheckText(localize, @"Not recorded"), @"tone": tone ?: @"plain"};
+        @"value": value ?: VDTCheckText(localize, @"Not recorded"), @"tone": tone ?: @"plain", @"empty": @(value == nil)};
 }
 static NSString *VDTCheckNumber(id value) { return VDTCheckInteger(value).stringValue; }
 static void VDTCheckDiagnostic(NSMutableArray *fields, NSString *key, NSString *label,
