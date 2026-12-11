@@ -63,6 +63,12 @@ VDT_STYLED_TABLE_HOOKS(VDTApplicationListSubcontrollerController)
     }
 }
 
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    // First open: restyle the cells already on screen so no square corner stays.
+    VDTRefreshGroupCards(self.table);
+}
+
 - (void)prepareForPopulatingSections {
     [super prepareForPopulatingSections];
     // AltList 9db09f9 indexes one flat alphabetic list, not enabled/other groups.

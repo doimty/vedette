@@ -62,4 +62,10 @@ void VDTStyleSearchBar(UISearchBar *searchBar);
 - (void)tableView:(UITableView *)tableView willDisplayFooterView:(UIView *)view forSection:(NSInteger)section { \
     if ([[CLS superclass] instancesRespondToSelector:_cmd]) [super tableView:tableView willDisplayFooterView:view forSection:section]; \
     VDTStyleSectionFooterView(view); \
+} \
+/* UIKit applies its own inset-grouped background after cellForRow on the */ \
+/* first pass; style again here so cards are round before any scrolling. */ \
+- (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath { \
+    if ([[CLS superclass] instancesRespondToSelector:_cmd]) [super tableView:tableView willDisplayCell:cell forRowAtIndexPath:indexPath]; \
+    VDTStyleGroupedCell(cell, tableView, indexPath); \
 }
