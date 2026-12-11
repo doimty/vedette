@@ -192,7 +192,9 @@ static NSCache<NSString *, UIImage *> *VDTHeaderIconCache(void) {
 
 - (UIImage *)fallbackIconForSymbol:(NSString *)symbol {
     if ([symbol isEqualToString:@"vedette"]) {
-        UIImage *brand = [UIImage imageNamed:@"Vedette" inBundle:[NSBundle bundleForClass:self.class]
+        // 512 px source: the 28/56/84 px PNGs are list-icon sizes and blur at hero size.
+        UIImage *brand = [UIImage imageNamed:@"Vedette512" inBundle:[NSBundle bundleForClass:self.class]
+            compatibleWithTraitCollection:nil] ?: [UIImage imageNamed:@"Vedette" inBundle:[NSBundle bundleForClass:self.class]
             compatibleWithTraitCollection:nil];
         return brand ?: VDTBrandIcon(VDTHeaderIconSide);
     }

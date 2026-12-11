@@ -59,7 +59,10 @@ PSSpecifier *VDTHeroSpecifier(void) {
     self.vdtBrandIcon.layer.cornerCurve = kCACornerCurveContinuous;
     self.vdtBrandIcon.layer.borderWidth = 1;
     self.vdtBrandIcon.clipsToBounds = YES;
-    UIImage *brand = [UIImage imageNamed:@"Vedette" inBundle:[NSBundle bundleForClass:self.class]
+    // 512 px source: the 28/56/84 px PNGs are list-icon sizes and blur at hero size.
+    UIImage *brand = [UIImage imageNamed:@"Vedette512" inBundle:[NSBundle bundleForClass:self.class]
+        compatibleWithTraitCollection:nil]
+        ?: [UIImage imageNamed:@"Vedette" inBundle:[NSBundle bundleForClass:self.class]
         compatibleWithTraitCollection:nil];
     self.vdtBrandIcon.image = brand ?: VDTBrandIcon(60);
     [self.iconShadow addSubview:self.vdtBrandIcon];
