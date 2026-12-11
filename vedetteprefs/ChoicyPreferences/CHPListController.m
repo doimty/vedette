@@ -18,6 +18,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+#import "../VDTPrefsStore.h"
 #import "CHPListController.h"
 #import "../../VDTShared.h"
 #import "../VDTLocalization.h"
@@ -129,7 +130,7 @@ VDT_STYLED_TABLE_HOOKS(VDTListController)
 
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier*)specifier {
     // A refused write (unreadable settings) must not leave an optimistic value.
-    if (!setValueForKey(specifier.properties[@"key"], value)) [self reloadSpecifier:specifier animated:YES];
+    if (!VDTSetValueForKeyChecked(specifier.properties[@"key"], value)) [self reloadSpecifier:specifier animated:YES];
 }
 
 @end

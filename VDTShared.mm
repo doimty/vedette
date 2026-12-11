@@ -55,56 +55,27 @@ id valueForKeyWithPrefs(NSString *key, NSDictionary *prefs){
     return prefs ? VDTValidatedPrefs(prefs)[key] : valueForKey(key);
 }
 
-NSDictionary *VDTReadPreferencesForUpdate(void){
-    NSError *error = nil;
-    NSDictionary *attributes = [[NSFileManager defaultManager] attributesOfItemAtPath:PREFS_PATH error:&error];
-    if (!attributes) {
-        // Only a genuinely missing file is the empty first-install state.
-        BOOL missing = [error.domain isEqualToString:NSCocoaErrorDomain] &&
-            (error.code == NSFileReadNoSuchFileError || error.code == NSFileNoSuchFileError);
-        return missing ? @{} : nil;
-    }
-    if (![attributes[NSFileType] isEqual:NSFileTypeRegular] ||
-        [attributes[NSFileSize] unsignedLongLongValue] > VDT_PREFS_SIZE_LIMIT) return nil;
-    NSData *data = [NSData dataWithContentsOfFile:PREFS_PATH options:0 error:nil];
-    if (!data || data.length > VDT_PREFS_SIZE_LIMIT) return nil;
-    id raw = [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable
-        format:NULL error:nil];
-    return [raw isKindOfClass:[NSDictionary class]] ? [raw copy] : nil;
-}
+void setValueForKeyWithPrefs(NSString *key, id value, NSDictionary *prefs){
+    if (![key isKindOfClass:[NSString class]] || key.length == 0) return;
 
-BOOL VDTWritePreferences(NSDictionary *prefs){
-    if (![prefs isKindOfClass:[NSDictionary class]]) return NO;
-    NSData *data = [NSPropertyListSerialization dataWithPropertyList:prefs
-        format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
-    if (!data || data.length > VDT_PREFS_SIZE_LIMIT) return NO;
-    if (![data writeToFile:PREFS_PATH options:NSDataWritingAtomic error:nil]) return NO;
-    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
-                                         (CFStringRef)PREFS_CHANGED_NN,
-                                         NULL,
-                                         NULL,
-                                         YES);
-    return YES;
-}
-
-BOOL setValueForKeyWithPrefs(NSString *key, id value, NSDictionary *prefs){
-    if (![key isKindOfClass:[NSString class]] || key.length == 0) return NO;
-
-    // A caller-supplied base was produced by a strict read (or is the
-    // candidate of a larger checked update); otherwise read strictly here.
-    NSDictionary *base = prefs ? VDTValidatedPrefs(prefs) : VDTReadPreferencesForUpdate();
-    if (!base) return NO;
+    NSDictionary *base = prefs ? VDTValidatedPrefs(prefs) : VDTDictionaryFromFile(PREFS_PATH);
     NSMutableDictionary *newPrefs = [base mutableCopy];
     if (value) {
         newPrefs[key] = value;
     } else {
         [newPrefs removeObjectForKey:key];
     }
-    return VDTWritePreferences(newPrefs);
+
+    [newPrefs writeToFile:PREFS_PATH atomically:YES];
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                         (CFStringRef)PREFS_CHANGED_NN,
+                                         NULL,
+                                         NULL,
+                                         YES);
 }
 
-BOOL setValueForKey(NSString *key, id value){
-    return setValueForKeyWithPrefs(key, value, nil);
+void setValueForKey(NSString *key, id value){
+    setValueForKeyWithPrefs(key, value, nil);
 }
 
 id valueForProcessConfigKeyWithPrefs(NSString *identifier,
@@ -145,25 +116,21 @@ id valueForProcessConfigKey(NSString *identifier, NSString *key, id defaultValue
     return valueForProcessConfigKeyWithPrefs(identifier, key, defaultValue, type, nil);
 }
 
-BOOL setValueForProcessConfigKeyWithPrefs(NSString *identifier,
+void setValueForProcessConfigKeyWithPrefs(NSString *identifier,
                                           NSString *key,
                                           id value,
                                           VDTConfigType type,
                                           NSDictionary *prefs){
     if (![identifier isKindOfClass:[NSString class]] || identifier.length == 0 ||
         ![key isKindOfClass:[NSString class]] || key.length == 0) {
-        return NO;
+        return;
     }
 
-    NSDictionary *source = prefs ? VDTValidatedPrefs(prefs) : VDTReadPreferencesForUpdate();
-    if (!source) return NO;
+    NSDictionary *source = prefs ? VDTValidatedPrefs(prefs) : VDTDictionaryFromFile(PREFS_PATH);
     NSString *sectionKey = VDTConfigSection(type);
     NSString *identifierKey = VDTConfigIdentifier(type);
-    if (!identifierKey || !sectionKey) return NO;
-    id rawSection = source[sectionKey];
-    // Never silently replace a hand-edited section of the wrong type.
-    if (rawSection && ![rawSection isKindOfClass:[NSArray class]]) return NO;
-    NSMutableArray *configs = [VDTConfigArray(rawSection) mutableCopy];
+    if (!identifierKey || !sectionKey) return;
+    NSMutableArray *configs = [VDTConfigArray(source[sectionKey]) mutableCopy];
     NSUInteger matchedIndex = NSNotFound, firstMatch = NSNotFound;
     BOOL cpuField = [@[@"enabled", @"percentage", @"interval", @"violationPolicy"] containsObject:key];
 
@@ -191,15 +158,13 @@ BOOL setValueForProcessConfigKeyWithPrefs(NSString *identifier,
         configs[matchedIndex] = config;
     } else if (value) {
         [configs addObject:@{identifierKey: identifier, key: value}];
-    } else {
-        return YES; // Removing a value that was never saved is already done.
     }
 
-    return setValueForKeyWithPrefs(sectionKey, configs, source);
+    setValueForKeyWithPrefs(sectionKey, configs, source);
 }
 
-BOOL setValueForProcessConfigKey(NSString *identifier, NSString *key, id value, VDTConfigType type){
-    return setValueForProcessConfigKeyWithPrefs(identifier, key, value, type, nil);
+void setValueForProcessConfigKey(NSString *identifier, NSString *key, id value, VDTConfigType type){
+    setValueForProcessConfigKeyWithPrefs(identifier, key, value, type, nil);
 }
 
 BOOL VDTProcessConfigHasCPUFields(NSDictionary *entry){
@@ -224,17 +189,16 @@ BOOL VDTHasProcessConfig(NSString *identifier, VDTConfigType type, NSDictionary 
     return NO;
 }
 
-BOOL VDTRemoveProcessConfig(NSString *identifier, VDTConfigType type){
+void VDTRemoveProcessConfig(NSString *identifier, VDTConfigType type){
     if (type == VDTConfigTypeExtension) {
-        return VDTRemoveExtensionCPUConfigReportingResult(identifier);
+        (void)VDTRemoveExtensionCPUConfigReportingResult(identifier);
+        return;
     }
-    if (![identifier isKindOfClass:[NSString class]] || identifier.length == 0) return NO;
+    if (![identifier isKindOfClass:[NSString class]] || identifier.length == 0) return;
     NSString *sectionKey = VDTConfigSection(type);
     NSString *identifierKey = VDTConfigIdentifier(type);
-    if (!sectionKey || !identifierKey) return NO;
-    NSDictionary *source = VDTReadPreferencesForUpdate();
-    if (!source) return NO;
-    if (source[sectionKey] && ![source[sectionKey] isKindOfClass:[NSArray class]]) return NO;
+    if (!sectionKey || !identifierKey) return;
+    NSDictionary *source = VDTDictionaryFromFile(PREFS_PATH);
     NSMutableArray *remaining = [NSMutableArray new];
     BOOL removed = NO;
     for (id raw in VDTConfigArray(source[sectionKey])) {
@@ -245,7 +209,7 @@ BOOL VDTRemoveProcessConfig(NSString *identifier, VDTConfigType type){
             [remaining addObject:raw];
         }
     }
-    return removed ? setValueForKeyWithPrefs(sectionKey, remaining, source) : YES;
+    if (removed) setValueForKeyWithPrefs(sectionKey, remaining, source);
 }
 
 // Independent per-resource rule storage (memoryRules / jetsamRules). These
@@ -253,10 +217,25 @@ BOOL VDTRemoveProcessConfig(NSString *identifier, VDTConfigType type){
 // it, and every record carries a schema marker for forward compatibility.
 #define VDT_RESOURCE_RULE_SCHEMA_VERSION @1
 
+static BOOL VDTSavePrefsReportingResult(NSDictionary *candidate){
+    if (![candidate isKindOfClass:[NSDictionary class]]) return NO;
+    BOOL saved = [candidate writeToFile:PREFS_PATH atomically:YES];
+    if (!saved) return NO;
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                         (CFStringRef)PREFS_CHANGED_NN,
+                                         NULL,
+                                         NULL,
+                                         YES);
+    return YES;
+}
+
 BOOL VDTRemoveExtensionCPUConfigReportingResult(NSString *identifier){
     if (![identifier isKindOfClass:[NSString class]] || identifier.length == 0) return NO;
-    NSDictionary *loaded = VDTReadPreferencesForUpdate();
-    if (!loaded) return NO;
+    NSDictionary *attributes = [[NSFileManager defaultManager] attributesOfItemAtPath:PREFS_PATH error:nil];
+    if (!attributes) return ![[NSFileManager defaultManager] fileExistsAtPath:PREFS_PATH];
+    if (![attributes[NSFileType] isEqual:NSFileTypeRegular]) return NO;
+    id loaded = [NSDictionary dictionaryWithContentsOfFile:PREFS_PATH];
+    if (![loaded isKindOfClass:[NSDictionary class]]) return NO;
     id rawSection = loaded[@"extensionConfigs"];
     if (rawSection && ![rawSection isKindOfClass:[NSArray class]]) return NO;
     NSMutableArray *remaining = [NSMutableArray new];
@@ -273,7 +252,7 @@ BOOL VDTRemoveExtensionCPUConfigReportingResult(NSString *identifier){
     if (!removed) return YES;
     NSMutableDictionary *prefs = [loaded mutableCopy];
     prefs[@"extensionConfigs"] = remaining;
-    return VDTWritePreferences(prefs);
+    return VDTSavePrefsReportingResult(prefs);
 }
 
 id valueForProcessResourceRuleKeyWithPrefs(NSString *identifier,
@@ -317,11 +296,9 @@ BOOL setValueForProcessResourceRuleKeyWithPrefs(NSString *identifier,
         ![sectionKey isKindOfClass:[NSString class]] || sectionKey.length == 0) {
         return NO;
     }
-    NSDictionary *source = prefs ? VDTValidatedPrefs(prefs) : VDTReadPreferencesForUpdate();
-    if (!source) return NO;
+    NSDictionary *source = prefs ? VDTValidatedPrefs(prefs) : VDTDictionaryFromFile(PREFS_PATH);
     NSString *identifierKey = VDTConfigIdentifier(type);
     if (!identifierKey) return NO;
-    if (source[sectionKey] && ![source[sectionKey] isKindOfClass:[NSArray class]]) return NO;
     NSMutableArray *configs = [VDTConfigArray(source[sectionKey]) mutableCopy];
     NSUInteger matchedIndex = NSNotFound;
     for (NSUInteger index = 0; index < configs.count; index++) {
@@ -352,7 +329,7 @@ BOOL setValueForProcessResourceRuleKeyWithPrefs(NSString *identifier,
     if (!changed) return YES;
     NSMutableDictionary *newPrefs = [source mutableCopy];
     newPrefs[sectionKey] = configs;
-    return VDTWritePreferences(newPrefs);
+    return VDTSavePrefsReportingResult(newPrefs);
 }
 
 BOOL setValueForProcessResourceRuleKey(NSString *identifier, NSString *key, id value, VDTConfigType type, NSString *sectionKey){
@@ -373,14 +350,12 @@ BOOL VDTHasProcessResourceRule(NSString *identifier, VDTConfigType type, NSStrin
     return NO;
 }
 
-BOOL VDTRemoveProcessResourceRule(NSString *identifier, VDTConfigType type, NSString *sectionKey){
+void VDTRemoveProcessResourceRule(NSString *identifier, VDTConfigType type, NSString *sectionKey){
     if (![identifier isKindOfClass:[NSString class]] || identifier.length == 0 ||
-        ![sectionKey isKindOfClass:[NSString class]] || sectionKey.length == 0) return NO;
+        ![sectionKey isKindOfClass:[NSString class]] || sectionKey.length == 0) return;
     NSString *identifierKey = VDTConfigIdentifier(type);
-    if (!identifierKey) return NO;
-    NSDictionary *source = VDTReadPreferencesForUpdate();
-    if (!source) return NO;
-    if (source[sectionKey] && ![source[sectionKey] isKindOfClass:[NSArray class]]) return NO;
+    if (!identifierKey) return;
+    NSDictionary *source = VDTDictionaryFromFile(PREFS_PATH);
     NSMutableArray *remaining = [NSMutableArray new];
     BOOL removed = NO;
     for (id raw in VDTConfigArray(source[sectionKey])) {
@@ -391,8 +366,9 @@ BOOL VDTRemoveProcessResourceRule(NSString *identifier, VDTConfigType type, NSSt
             [remaining addObject:raw];
         }
     }
-    if (!removed) return YES;
-    NSMutableDictionary *newPrefs = [source mutableCopy];
-    newPrefs[sectionKey] = remaining;
-    return VDTWritePreferences(newPrefs);
+    if (removed) {
+        NSMutableDictionary *newPrefs = [source mutableCopy];
+        newPrefs[sectionKey] = remaining;
+        VDTSavePrefsReportingResult(newPrefs);
+    }
 }

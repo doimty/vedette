@@ -6,6 +6,7 @@
 #import "VDTProcessConfiguration.h"
 #import "VDTApplicationListSubcontrollerController.h"
 #import "../VDTShared.h"
+#import "VDTPrefsStore.h"
 #import "../VDTResourceShared.h"
 #import "../VDTNiceShared.h"
 #import "ChoicyPreferences/CHPDaemonListController.h"
@@ -935,7 +936,7 @@ static UITextField *VDTFindTextField(UIView *view) {
     id stored = valueForProcessConfigKey([self validIdentifier], @"percentage", nil, [self configurationType]);
     NSNumber *number = stored ? VDTResourceRuleInteger(stored, 1) : nil;
     if (!number || number.integerValue <= 100) return;
-    BOOL saved = setValueForProcessConfigKey([self validIdentifier], @"percentage", @"100", [self configurationType]);
+    BOOL saved = VDTSetProcessConfigValueChecked([self validIdentifier], @"percentage", @"100", [self configurationType]);
     if (_percentageSpecifier && [_specifiers containsObject:_percentageSpecifier])
         [self reloadSpecifier:_percentageSpecifier animated:NO];
     if (saved) {
@@ -968,7 +969,7 @@ static UITextField *VDTFindTextField(UIView *view) {
     }
 
     void (^setValueBlock)(void) = ^{
-        BOOL saved = setValueForProcessConfigKey([self validIdentifier], key, value, [self configurationType]);
+        BOOL saved = VDTSetProcessConfigValueChecked([self validIdentifier], key, value, [self configurationType]);
         if (!saved) {
             [self reloadSpecifier:specifier animated:NO];
             [self presentResourceRuleError:VDTLoc(self.class, @"CPU rule save failed")

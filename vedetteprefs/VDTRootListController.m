@@ -5,6 +5,7 @@
 
 #import "VDTRootListController.h"
 #import "../VDTShared.h"
+#import "VDTPrefsStore.h"
 #import "VDTLocalization.h"
 #import "VDTStyle.h"
 #import "VDTChipView.h"
@@ -351,7 +352,7 @@ static BOOL VDTGlobalSwitchOn(NSDictionary *prefs) {
 }
 
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier*)specifier {
-    if (!setValueForKey(specifier.properties[@"key"], value)) {
+    if (!VDTSetValueForKeyChecked(specifier.properties[@"key"], value)) {
         // Unreadable or unwritable settings are never replaced; show the
         // saved value again instead of an optimistic switch position.
         [self reloadSpecifier:specifier animated:YES];
