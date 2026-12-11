@@ -25,7 +25,7 @@ DYNAMIC_KEYS = {'Project source', 'Search', 'Follow containing app memory',
 # exact committed bytes, then project the pre-fix source through the historical
 # packaging chain. Any later edit to a frozen backend file fails first.
 REVIEWED_CORE_BASE = '7412ef9806927d65646eb93bde88f1d266c01888'
-REVIEWED_CORE_REVISION = '91872f0b79838e90d18f039468339925ac76929e'
+REVIEWED_CORE_REVISION = '5f6740563e7439df168bd04c6822bda2e5bd4e26'
 REVIEWED_CORE_PATHS = frozenset({
     'VDTNiceRuntime.mm', 'VDTNiceShared.mm', 'VDTProcessManager.mm',
     'VDTResourceRuntime.mm', 'Vedette.xm', 'layout/DEBIAN/prerm',
