@@ -15,6 +15,8 @@
 
 #include <limits.h>
 #include <notify.h>
+#include <objc/message.h>
+#include <time.h>
 #include <unistd.h>
 
 #pragma mark - Serial queue for prefs/monitoring work
@@ -48,10 +50,81 @@ static void notify_new_pid(const char *notificationName, uint64_t pid){
     });
 }
 
+#pragma mark - RunningBoard state forwarding
+
+static void enqueue_process_state_pid(pid_t pid);
+
+// The hook runs inside runningboardd, the same process as the engine, so the
+// PID goes straight into the engine queue's pending set: no Darwin notify
+// state, which holds one value and lost PIDs in a burst.
+static void forward_process_state(pid_t pid){
+    if (pid <= 1) return;
+    enqueue_process_state_pid(pid);
+}
+
+static pid_t rb_process_pid(id process){
+    static SEL selector;
+    if (!selector) selector = sel_registerName("rbs_pid");
+    if (!process || ![process respondsToSelector:selector]) return 0;
+    return ((pid_t (*)(id, SEL))objc_msgSend)(process, selector);
+}
+
+// Optional runningboardd hook. The class and selector can differ on newer
+// systems; the periodic drift check remains the fallback.
+%group VDTRunningBoardStateForwarder
+%hook RBProcess
+- (void)_applyState:(id)state {
+    %orig;
+    @try {
+        forward_process_state(rb_process_pid(self));
+    } @catch (NSException *exception) {
+        // State forwarding must never affect RunningBoard.
+    }
+}
+%end
+%end
+
+static void install_runningboard_state_forwarder(void){
+    Class processClass = objc_getClass("RBProcess");
+    SEL applyState = sel_registerName("_applyState:");
+    Method method = processClass ? class_getInstanceMethod(processClass, applyState) : NULL;
+    const char *types = method ? method_getTypeEncoding(method) : NULL;
+    if (types && types[0] == 'v' &&
+        method_getNumberOfArguments(method) == 3 &&
+        [processClass instancesRespondToSelector:sel_registerName("rbs_pid")]) {
+        %init(VDTRunningBoardStateForwarder);
+    } else {
+        NSLog(@"Vedette: RunningBoard state hook unavailable; drift checks remain active.");
+    }
+}
+
 #pragma mark runningboardd
 
 static int notify_pid_token;
 static BOOL launch_catch_up_scheduled;
+static BOOL reported_pid_drain_scheduled;
+static BOOL state_pid_drain_scheduled;
+
+static NSMutableSet<NSNumber *> *pending_reported_pids(){
+    static dispatch_once_t once;
+    static NSMutableSet<NSNumber *> *pids;
+    dispatch_once(&once, ^{ pids = [NSMutableSet set]; });
+    return pids;
+}
+
+static NSMutableSet<NSNumber *> *pending_state_pids(){
+    static dispatch_once_t once;
+    static NSMutableSet<NSNumber *> *pids;
+    dispatch_once(&once, ^{ pids = [NSMutableSet set]; });
+    return pids;
+}
+
+static NSMutableSet<NSString *> *state_seen_instances(){
+    static dispatch_once_t once;
+    static NSMutableSet<NSString *> *instances;
+    dispatch_once(&once, ^{ instances = [NSMutableSet set]; });
+    return instances;
+}
 
 static NSMutableSet<NSString *> *tracked_process_instances(){
     static dispatch_once_t once;
@@ -69,6 +142,13 @@ static NSMutableDictionary<NSString *, NSDictionary *> *managed_process_targets(
         targets = [NSMutableDictionary dictionary];
     });
     return targets;
+}
+
+static NSMutableDictionary<NSString *, NSNumber *> *launch_reapply_times(){
+    static dispatch_once_t once;
+    static NSMutableDictionary<NSString *, NSNumber *> *times;
+    dispatch_once(&once, ^{ times = [NSMutableDictionary dictionary]; });
+    return times;
 }
 
 // This snapshot is confined to vedette_serial_queue. It contains only the
@@ -125,14 +205,32 @@ static BOOL target_has_enabled_policy(NSDictionary *target){
         value == VDTViolationPolicyThrottle;
 }
 
-static void apply_launch_target_if_needed(NSDictionary *target){
-    // CPU/resource dedup stays independent of the nice target pipeline.
+static BOOL launch_reapply_is_throttled(NSDictionary *target){
+    NSNumber *pid = [target[VDTTargetPidKey] isKindOfClass:[NSNumber class]] ? target[VDTTargetPidKey] : nil;
+    if (!pid) return YES;
+    NSString *pidKey = pid.stringValue;
+    NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+    NSNumber *last = launch_reapply_times()[pidKey];
+    if (last && now - last.doubleValue < 1.0) return YES;
+    if (launch_reapply_times().count > 4096) [launch_reapply_times() removeAllObjects];
+    launch_reapply_times()[pidKey] = @(now);
+    return NO;
+}
+
+static void apply_launch_target_sync(NSDictionary *target, BOOL reapply){
+    // CPU/resource dedup stays independent of the nice target pipeline. A
+    // launch is once per instance; RunningBoard state changes may re-assert a
+    // managed enabled rule, at most once per PID per second.
     NSString *instanceKey = target_instance_key(target);
-    if (!instanceKey || [tracked_process_instances() containsObject:instanceKey]) return;
+    if (!instanceKey) return;
+    BOOL tracked = [tracked_process_instances() containsObject:instanceKey];
+    BOOL enabled = target_has_enabled_policy(target);
+    if (tracked && (!reapply || !enabled)) return;
+    if (tracked && launch_reapply_is_throttled(target)) return;
 
     // A newly launched disabled target starts from system defaults. If this
     // instance was previously managed, however, explicitly retire that policy.
-    if (!target_has_enabled_policy(target)) {
+    if (!enabled) {
         if (!managed_process_targets()[instanceKey] || vdt_apply_target(target)) {
             [managed_process_targets() removeObjectForKey:instanceKey];
             [tracked_process_instances() addObject:instanceKey];
@@ -146,6 +244,14 @@ static void apply_launch_target_if_needed(NSDictionary *target){
     if (vdt_apply_target(target)) {
         [tracked_process_instances() addObject:instanceKey];
     }
+}
+
+static void apply_launch_target_if_needed(NSDictionary *target){
+    apply_launch_target_sync(target, NO);
+}
+
+static void reapply_launch_target_for_state_sync(NSDictionary *target){
+    apply_launch_target_sync(target, YES);
 }
 
 static NSString *config_identity_key(NSNumber *type, NSString *identifier){
@@ -283,6 +389,54 @@ static void apply_resource_targets_sync(NSArray<NSDictionary *> *targets, BOOL f
     schedule_resource_retry_sync();
 }
 
+static NSString *live_instance_token(pid_t pid){
+    struct vdt_proc_bsdinfo info = {};
+    if (pid <= 1 || proc_pidinfo(pid, VDT_PROC_PIDTBSDINFO, 0, &info, sizeof(info)) != (int)sizeof(info) ||
+        info.pbi_pid != (uint32_t)pid) return nil;
+    return [NSString stringWithFormat:@"%d:%llu:%llu", pid,
+            (unsigned long long)info.pbi_start_tvsec, (unsigned long long)info.pbi_start_tvusec];
+}
+
+static BOOL engine_manages_pid(pid_t pid){
+    if (vdt_resource_manages_pid(pid)) return YES;
+    NSString *prefix = [NSString stringWithFormat:@"%d:", pid];
+    for (NSString *key in managed_process_targets()) if ([key hasPrefix:prefix]) return YES;
+    for (NSDictionary *target in resource_retry_targets)
+        if ([target[VDTTargetPidKey] intValue] == pid) return YES;
+    return NO;
+}
+
+// RunningBoard applied a new state to this PID (role, jetsam band or memory
+// limit). Re-assert the rules for this exact validated instance.
+static void handle_process_state_pid_sync(pid_t pid){
+    if (pid <= 1 || pid == getpid()) return;
+    NSString *instance = live_instance_token(pid);
+    if (!instance) return;
+    BOOL firstSighting = ![state_seen_instances() containsObject:instance];
+    if (firstSighting) {
+        if (state_seen_instances().count > 4096) [state_seen_instances() removeAllObjects];
+        [state_seen_instances() addObject:instance];
+    } else if (!engine_manages_pid(pid)) {
+        return;
+    }
+
+    // First sighting also covers processes that never self-report. Later state
+    // changes are limited to instances already managed by an engine pipeline.
+    NSArray<NSDictionary *> *configs = current_normalized_configs_sync();
+    NSArray<NSDictionary *> *targets = vdt_targets_for_pid(pid, configs,
+        current_normalized_resource_rules_sync());
+    NSArray<NSDictionary *> *niceTargets = vdt_nice_targets_for_pid_from_rules(pid,
+        current_normalized_nice_rules_sync());
+    if (!targets.count && !niceTargets.count) return;
+    apply_nice_targets_sync(niceTargets);
+    if (targets.count) {
+        if (firstSighting) apply_launch_target_if_needed(targets.firstObject);
+        else reapply_launch_target_for_state_sync(targets.firstObject);
+    }
+    apply_resource_targets_sync(targets, NO, NO, 0);
+    vdt_nice_publish();
+}
+
 static void reconcile_unreported_processes_sync(){
     NSArray<NSDictionary *> *configs = current_normalized_configs_sync();
     BOOL scanComplete = NO; int scanError = 0;
@@ -303,6 +457,40 @@ static void reconcile_unreported_processes_sync(){
     [tracked_process_instances() intersectSet:liveInstances];
     apply_resource_targets_sync(targets, YES, scanComplete, scanError);
     vdt_nice_publish();
+}
+
+static void drift_check_sync(void){
+    vdt_nice_verify_managed();
+    vdt_nice_publish();
+    schedule_nice_retry_sync();
+    NSUInteger executions = vdt_resource_verify_managed(resource_retry_targets ?: @[],
+        ^BOOL(NSDictionary *target) { return vdt_apply_resource_target(target); });
+    if (executions) vdt_resource_publish();
+    schedule_resource_retry_sync();
+}
+
+static dispatch_source_t drift_timer;
+static dispatch_source_t fallback_scan_timer;
+
+static void start_engine_timer(dispatch_source_t *slot, int64_t seconds, dispatch_block_t work){
+    if (*slot) return;
+    dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+        vedette_serial_queue());
+    if (!timer) return;
+    uint64_t interval = (uint64_t)seconds * NSEC_PER_SEC;
+    dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)interval),
+        interval, interval / 10);
+    dispatch_source_set_event_handler(timer, work);
+    dispatch_resume(timer);
+    *slot = timer;
+}
+
+static void install_engine_timers(void){
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        start_engine_timer(&drift_timer, 30, ^{ drift_check_sync(); });
+        start_engine_timer(&fallback_scan_timer, 120, ^{ reconcile_unreported_processes_sync(); });
+    });
 }
 
 static void schedule_launch_catch_up_sync(){
@@ -336,6 +524,42 @@ static void handle_reported_pid_sync(pid_t pid){
     }
     apply_resource_targets_sync(targets, NO, NO, 0);
     schedule_launch_catch_up_sync();
+}
+
+static void schedule_reported_pid_drain_sync(void){
+    if (reported_pid_drain_scheduled) return;
+    reported_pid_drain_scheduled = YES;
+    dispatch_async(vedette_serial_queue(), ^{
+        reported_pid_drain_scheduled = NO;
+        NSArray<NSNumber *> *pids = pending_reported_pids().allObjects;
+        [pending_reported_pids() removeAllObjects];
+        for (NSNumber *pid in pids) handle_reported_pid_sync((pid_t)pid.intValue);
+        if (!pids.count) schedule_launch_catch_up_sync();
+    });
+}
+
+static void schedule_state_pid_drain_sync(void){
+    if (state_pid_drain_scheduled) return;
+    state_pid_drain_scheduled = YES;
+    dispatch_async(vedette_serial_queue(), ^{
+        state_pid_drain_scheduled = NO;
+        NSArray<NSNumber *> *pids = pending_state_pids().allObjects;
+        [pending_state_pids() removeAllObjects];
+        for (NSNumber *pid in pids) handle_process_state_pid_sync((pid_t)pid.intValue);
+    });
+}
+
+static void enqueue_process_state_pid(pid_t pid){
+    dispatch_async(vedette_serial_queue(), ^{
+        // Bounded: a flood falls back to one full reconciliation scan.
+        if (pending_state_pids().count >= 512) {
+            [pending_state_pids() removeAllObjects];
+            schedule_launch_catch_up_sync();
+            return;
+        }
+        [pending_state_pids() addObject:@(pid)];
+        schedule_state_pid_drain_sync();
+    });
 }
 
 // Core prefs reload logic. Must be called on vedette_serial_queue.
@@ -521,6 +745,8 @@ static void vdt_launch_setup_once(void){
 
         if (isRunningBoard) {
             reloadPrefs();
+            install_runningboard_state_forwarder();
+            install_engine_timers();
             CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, resourceRemovalCallback, CFSTR(VDT_RESOURCE_RESTORE_NN), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
             CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, niceRefreshCallback, CFSTR(VDT_NICE_RETRY_NOTIFICATION), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
             CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, niceRefreshCallback, CFSTR(VDT_NICE_RESTORE_NOTIFICATION), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
@@ -531,12 +757,14 @@ static void vdt_launch_setup_once(void){
                 uint64_t reportedPid = 0;
                 uint32_t stateStatus = notify_get_state(token, &reportedPid);
                 dispatch_async(vedette_serial_queue(), ^{
-                    // One fast path plus the trailing scan is enough for a
-                    // notification burst. Bound public Darwin-name floods
-                    // to one reconciliation cycle per debounce window.
-                    if (launch_catch_up_scheduled) return;
-                    if (stateStatus == NOTIFY_STATUS_OK && reportedPid > 0 && reportedPid <= INT_MAX) {
-                        handle_reported_pid_sync((pid_t)reportedPid);
+                    // Notify state holds one value, so a burst can overwrite
+                    // PIDs. Queue every PID read here (no early return), and
+                    // let the trailing scan pick up any that were overwritten.
+                    // A public Darwin-name flood is bounded by the set cap.
+                    if (stateStatus == NOTIFY_STATUS_OK && reportedPid > 0 && reportedPid <= INT_MAX &&
+                        pending_reported_pids().count < 512) {
+                        [pending_reported_pids() addObject:@((pid_t)reportedPid)];
+                        schedule_reported_pid_drain_sync();
                     } else {
                         schedule_launch_catch_up_sync();
                     }
