@@ -15,8 +15,8 @@ PSSpecifier *VDTHeroSpecifier(void) {
 @interface VDTHeroCell ()
 @property (nonatomic, strong) VDTCardView *card;
 @property (nonatomic, strong) UIView *iconShadow;
-@property (nonatomic, strong) UIImageView *icon;
-@property (nonatomic, strong) UILabel *titleLabel;
+@property (nonatomic, strong) UIImageView *vdtBrandIcon;
+@property (nonatomic, strong) UILabel *vdtTitle;
 @property (nonatomic, strong) VDTChipView *versionChip;
 @property (nonatomic, strong) UIView *statusDot;
 @property (nonatomic, strong) UILabel *statusLabel;
@@ -52,26 +52,26 @@ PSSpecifier *VDTHeroSpecifier(void) {
     self.iconShadow.translatesAutoresizingMaskIntoConstraints = NO;
     self.iconShadow.layer.shadowOffset = CGSizeMake(0, 4);
     self.iconShadow.layer.shadowRadius = 10;
-    self.icon = [UIImageView new];
-    self.icon.translatesAutoresizingMaskIntoConstraints = NO;
-    self.icon.contentMode = UIViewContentModeScaleAspectFill;
-    self.icon.layer.cornerRadius = 14;
-    self.icon.layer.cornerCurve = kCACornerCurveContinuous;
-    self.icon.layer.borderWidth = 1;
-    self.icon.clipsToBounds = YES;
+    self.vdtBrandIcon = [UIImageView new];
+    self.vdtBrandIcon.translatesAutoresizingMaskIntoConstraints = NO;
+    self.vdtBrandIcon.contentMode = UIViewContentModeScaleAspectFill;
+    self.vdtBrandIcon.layer.cornerRadius = 14;
+    self.vdtBrandIcon.layer.cornerCurve = kCACornerCurveContinuous;
+    self.vdtBrandIcon.layer.borderWidth = 1;
+    self.vdtBrandIcon.clipsToBounds = YES;
     UIImage *brand = [UIImage imageNamed:@"Vedette" inBundle:[NSBundle bundleForClass:self.class]
         compatibleWithTraitCollection:nil];
-    self.icon.image = brand ?: VDTBrandIcon(60);
-    [self.iconShadow addSubview:self.icon];
+    self.vdtBrandIcon.image = brand ?: VDTBrandIcon(60);
+    [self.iconShadow addSubview:self.vdtBrandIcon];
 
-    self.titleLabel = [UILabel new];
-    self.titleLabel.text = @"Vedette";
-    self.titleLabel.font = VDTFont(VDTTextHeroTitle);
-    self.titleLabel.textColor = VDTColorText();
-    self.titleLabel.adjustsFontForContentSizeCategory = YES;
-    self.titleLabel.numberOfLines = 1;
+    self.vdtTitle = [UILabel new];
+    self.vdtTitle.text = @"Vedette";
+    self.vdtTitle.font = VDTFont(VDTTextHeroTitle);
+    self.vdtTitle.textColor = VDTColorText();
+    self.vdtTitle.adjustsFontForContentSizeCategory = YES;
+    self.vdtTitle.numberOfLines = 1;
     self.versionChip = [[VDTChipView alloc] initWithLarge:NO];
-    self.titleRow = [[UIStackView alloc] initWithArrangedSubviews:@[self.titleLabel, self.versionChip]];
+    self.titleRow = [[UIStackView alloc] initWithArrangedSubviews:@[self.vdtTitle, self.versionChip]];
     self.titleRow.axis = UILayoutConstraintAxisHorizontal;
     self.titleRow.alignment = UIStackViewAlignmentCenter;
     self.titleRow.spacing = 8;
@@ -121,10 +121,10 @@ PSSpecifier *VDTHeroSpecifier(void) {
         [self.card.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor],
         [self.iconShadow.widthAnchor constraintEqualToConstant:60],
         [self.iconShadow.heightAnchor constraintEqualToConstant:60],
-        [self.icon.leadingAnchor constraintEqualToAnchor:self.iconShadow.leadingAnchor],
-        [self.icon.trailingAnchor constraintEqualToAnchor:self.iconShadow.trailingAnchor],
-        [self.icon.topAnchor constraintEqualToAnchor:self.iconShadow.topAnchor],
-        [self.icon.bottomAnchor constraintEqualToAnchor:self.iconShadow.bottomAnchor],
+        [self.vdtBrandIcon.leadingAnchor constraintEqualToAnchor:self.iconShadow.leadingAnchor],
+        [self.vdtBrandIcon.trailingAnchor constraintEqualToAnchor:self.iconShadow.trailingAnchor],
+        [self.vdtBrandIcon.topAnchor constraintEqualToAnchor:self.iconShadow.topAnchor],
+        [self.vdtBrandIcon.bottomAnchor constraintEqualToAnchor:self.iconShadow.bottomAnchor],
         [self.outer.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:20],
         [self.outer.trailingAnchor constraintLessThanOrEqualToAnchor:self.contentView.trailingAnchor constant:-20],
         [self.outer.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:20],
@@ -151,7 +151,7 @@ PSSpecifier *VDTHeroSpecifier(void) {
     self.titleRow.alignment = large ? UIStackViewAlignmentLeading : UIStackViewAlignmentCenter;
     UITraitCollection *traits = self.traitCollection;
     BOOL dark = traits.userInterfaceStyle == UIUserInterfaceStyleDark;
-    self.icon.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.25].CGColor;
+    self.vdtBrandIcon.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.25].CGColor;
     self.iconShadow.layer.shadowColor = [VDTColorAccentStrong() resolvedColorWithTraitCollection:traits].CGColor;
     self.iconShadow.layer.shadowOpacity = dark ? 0.40 : 0.25;
     UIColor *dot = [VDTToneColor(self.statusTone) resolvedColorWithTraitCollection:traits];
