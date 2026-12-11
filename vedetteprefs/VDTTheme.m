@@ -64,9 +64,10 @@ UIColor *VDTColorCard(void) {
     static UIColor *color; static dispatch_once_t once;
     dispatch_once(&once, ^{
         color = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
-            // Light: frosted white over the backdrop; opaque under Reduce Transparency.
+            // Light: translucent white (no live blur: it made scrolling stutter
+            // and shifted colour row by row); opaque under Reduce Transparency.
             if (traits.userInterfaceStyle != UIUserInterfaceStyleDark)
-                return [UIColor colorWithWhite:1 alpha:UIAccessibilityIsReduceTransparencyEnabled() ? 1 : 0.55];
+                return [UIColor colorWithWhite:1 alpha:UIAccessibilityIsReduceTransparencyEnabled() ? 1 : 0.72];
             // Reduce Transparency: the same colour composited, but opaque.
             return UIAccessibilityIsReduceTransparencyEnabled() ? VDTHex(0x0E182C, 1) : VDTHex(0x14284E, 0.42);
         }];

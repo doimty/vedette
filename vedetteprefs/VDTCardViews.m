@@ -36,9 +36,6 @@ static CGPathRef VDTCardPath(CGRect rect, CGFloat radius, BOOL top, BOOL bottom,
 }
 
 @implementation VDTGroupCardBackground {
-    UIView *_glass;
-    UIVisualEffectView *_blur;
-    CAShapeLayer *_blurMask;
     CAShapeLayer *_fill;
     CAShapeLayer *_edge;
 }
@@ -47,16 +44,6 @@ static CGPathRef VDTCardPath(CGRect rect, CGFloat radius, BOOL top, BOOL bottom,
     if (!(self = [super initWithFrame:frame])) return nil;
     self.userInteractionEnabled = NO;
     self.backgroundColor = UIColor.clearColor;
-    // Frosted glass under the tinted fill; masked to the same card path.
-    _blur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
-    _blur.userInteractionEnabled = NO;
-    _glass = [UIView new];
-    _glass.userInteractionEnabled = NO;
-    _glass.clipsToBounds = YES;
-    _blurMask = [CAShapeLayer layer];
-    _glass.layer.mask = _blurMask;
-    [_glass addSubview:_blur];
-    [self addSubview:_glass];
     _fill = [CAShapeLayer layer];
     _edge = [CAShapeLayer layer];
     _edge.fillColor = nil;
@@ -99,10 +86,6 @@ static CGPathRef VDTCardPath(CGRect rect, CGFloat radius, BOOL top, BOOL bottom,
     [CATransaction setDisableActions:YES];
     CGPathRef fill = VDTCardPath(bounds, radius, top, bottom, YES);
     _fill.path = fill;
-    _glass.frame = bounds;
-    _blur.frame = bounds;
-    _blurMask.path = fill;
-    _glass.hidden = UIAccessibilityIsReduceTransparencyEnabled();
     CGPathRelease(fill);
     CGPathRef edge = VDTCardPath(edgeRect, MAX(0, radius - line / 2), top, bottom, NO);
     _edge.path = edge;
@@ -296,31 +279,30 @@ void VDTStyleGroupedCell(UITableViewCell *cell, UITableView *table, NSIndexPath 
     NSInteger rows = (table && indexPath) ? [table numberOfRowsInSection:indexPath.section] : 1;
     VDTGroupPosition position = rows <= 1 ? VDTGroupSingle
         : indexPath.row == 0 ? VDTGroupFirst : indexPath.row == rows - 1 ? VDTGroupLast : VDTGroupMiddle;
-    UIBackgroundConfiguration *configuration = cell.backgroundConfiguration;
-    VDTGroupCardBackground *background = [configuration.customView isKindOfClass:VDTGroupCardBackground.class]
-        ? (VDTGroupCardBackground *)configuration.customView : [VDTGroupCardBackground new];
-    background.position = position;
-    background.pressed = cell.isHighlighted || cell.isSelected;
-    cell.contentView.backgroundColor = UIColor.clearColor;
-    // No system highlight: it drew a grey square-cornered plate around the
-    // rounded card. isHighlighted still toggles with style None, so the
-    // card's own pressed fill stays the only feedback. Never touch
-    // backgroundView/backgroundColor after the configuration is set: UIKit
-    // drops the background configuration and the card disappears.
-    cell.selectionStyle = UITableViewCellSelectionStyleNone;
-    cell.automaticallyUpdatesBackgroundConfiguration = NO;
-    if (configuration.customView != background) {
-        cell.backgroundColor = UIColor.clearColor;
-        configuration = [UIBackgroundConfiguration clearConfiguration];
-        configuration.customView = background;
-        cell.backgroundConfiguration = configuration;
-        // iOS 15+: keep the card through selection/configuration updates.
-        cell.configurationUpdateHandler = ^(UITableViewCell *updatedCell, UICellConfigurationState *state) {
-            background.pressed = state.isHighlighted || state.isSelected;
-            updatedCell.contentView.backgroundColor = UIColor.clearColor;
-            updatedCell.backgroundConfiguration = configuration;
-        };
+    // MntKit-style: the card is the cell's backgroundView and its pressed
+    // twin the selectedBackgroundView, so UIKit's own highlight shows our
+    // rounded shape (no grey square plate, no per-state reconfiguration).
+    // UIKit's background configuration is switched off for good: it replaced
+    // the card with its own inset-grouped white on reuse.
+    if (@available(iOS 14.0, *)) {
+        cell.automaticallyUpdatesBackgroundConfiguration = NO;
+        if (cell.backgroundConfiguration) cell.backgroundConfiguration = nil;
     }
+    if (@available(iOS 15.0, *)) {
+        if (cell.configurationUpdateHandler) cell.configurationUpdateHandler = nil;
+    }
+    VDTGroupCardBackground *background = [cell.backgroundView isKindOfClass:VDTGroupCardBackground.class]
+        ? (VDTGroupCardBackground *)cell.backgroundView : [VDTGroupCardBackground new];
+    VDTGroupCardBackground *selected = [cell.selectedBackgroundView isKindOfClass:VDTGroupCardBackground.class]
+        ? (VDTGroupCardBackground *)cell.selectedBackgroundView : [VDTGroupCardBackground new];
+    background.position = position;
+    background.pressed = NO;
+    selected.position = position;
+    selected.pressed = YES;
+    cell.backgroundColor = UIColor.clearColor;
+    cell.contentView.backgroundColor = UIColor.clearColor;
+    if (cell.backgroundView != background) cell.backgroundView = background;
+    if (cell.selectedBackgroundView != selected) cell.selectedBackgroundView = selected;
     cell.tintColor = VDTColorAccent();
     // Disclosure rows carry no tile: indent their text to the titles above.
     id<VDTSpecifierCarrier> specifier = [cell respondsToSelector:@selector(specifier)]
