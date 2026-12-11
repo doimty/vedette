@@ -63,9 +63,17 @@ VDT_STYLED_TABLE_HOOKS(VDTApplicationListSubcontrollerController)
     }
 }
 
+// UIKit puts its own inset-grouped background on the first cells after
+// cellForRow returns; restyle what is on screen once layout settles, and again
+// when the page appears. (willDisplayCell must not be implemented here: it
+// crashes PSListController on iOS 15.)
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    VDTRefreshGroupCards(self.table);
+}
+
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
-    // First open: restyle the cells already on screen so no square corner stays.
     VDTRefreshGroupCards(self.table);
 }
 
