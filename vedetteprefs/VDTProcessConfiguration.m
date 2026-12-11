@@ -4,6 +4,7 @@
 //  file 'LICENSE', which is part of this source code package.
 
 #import "VDTProcessConfiguration.h"
+#import "VDTSliderCell.h"
 #import "VDTApplicationListSubcontrollerController.h"
 #import "../VDTShared.h"
 #import "VDTPrefsStore.h"
@@ -282,6 +283,7 @@ VDT_STYLED_TABLE_HOOKS(VDTRuleHelpController)
     if ([[specifier propertyForKey:@"vdtHeader"] boolValue] ||
         [[specifier propertyForKey:@"vdtCheckResult"] boolValue])
         return UITableViewAutomaticDimension;
+    if ([[specifier propertyForKey:@"vdtSlider"] boolValue]) return VDTSliderRowHeight;
     CGFloat height = [super tableView:tableView heightForRowAtIndexPath:indexPath];
     return height > 0 && height < VDTRowMinHeight ? VDTRowMinHeight : height;
 }

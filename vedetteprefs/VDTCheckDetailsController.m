@@ -110,15 +110,7 @@ static NSString *VDTCheckSectionTitle(Class owner, NSString *identifier) {
             [rows addObject:[PSSpecifier emptyGroupSpecifier]];
             _summaryRow = VDTCheckSummarySpecifier(model, [self checkSymbol]);
             [rows addObject:_summaryRow];
-            [rows addObject:[PSSpecifier emptyGroupSpecifier]];
-            PSSpecifier *diagnostics = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Diagnostic details")
-                target:nil set:nil get:nil detail:VDTCheckDiagnosticsController.class cell:PSLinkCell edit:nil];
-            for (NSString *key in @[@"vdtCheckContext", @"vdtCheckIndex", @"vdtCheckSymbol"]) {
-                id value = [self.specifier propertyForKey:key];
-                if (value) [diagnostics setProperty:value forKey:key];
-            }
-            [diagnostics setProperty:VDTTile(@"list.bullet", VDTToneAccent, VDTTileSide) forKey:@"iconImage"];
-            [rows addObject:diagnostics];
+            // No diagnostics link: the raw receipt fields are not shown (Dome, 2026-12-12).
         } else {
             for (NSDictionary *section in VDTCheckPresentationSections(model, YES)) {
                 NSString *sectionID = section[@"id"];

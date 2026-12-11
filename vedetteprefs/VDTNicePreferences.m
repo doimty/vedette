@@ -1,7 +1,7 @@
 #import "VDTNicePreferences.h"
 #import "../VDTNiceShared.h"
 #import "VDTProcessConfiguration.h"
-#import "VDTNiceValueListController.h"
+#import "VDTSliderCell.h"
 #import "VDTLocalization.h"
 #import "VDTStyle.h"
 #import "../Common.h"
@@ -132,22 +132,21 @@ id VDTNicePreferenceValueWithPrefs(NSString *identifier, VDTConfigType type, NSS
         [self updateProtectedSwitchAvailability];
         [_specifiers addObject:enabled];
 
+        // One UI style slider (-20…+20, centre origin), saved on release.
         PSSpecifier *value = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Nice value")
             target:self set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:)
-            detail:[VDTNiceValueListController class] cell:PSLinkListCell edit:nil];
-        NSMutableArray<NSNumber *> *values = [NSMutableArray arrayWithCapacity:41];
-        NSMutableArray<NSString *> *titles = [NSMutableArray arrayWithCapacity:41];
-        for (NSInteger nice = VDTNiceMinimum; nice <= VDTNiceMaximum; nice++) {
-            [values addObject:@(nice)];
-            [titles addObject:[NSString stringWithFormat:@"%ld", (long)nice]];
-        }
-        [value setValues:values titles:titles];
+            detail:nil cell:PSStaticTextCell edit:nil];
+        [value setProperty:VDTSliderCell.class forKey:@"cellClass"];
+        [value setProperty:@YES forKey:@"vdtSlider"];
+        [value setProperty:@(VDTNiceMinimum) forKey:@"min"];
+        [value setProperty:@(VDTNiceMaximum) forKey:@"max"];
+        [value setProperty:@5 forKey:@"vdtTickStep"];
+        [value setProperty:@YES forKey:@"vdtCenterOrigin"];
+        [value setProperty:VDTLoc(self.class, @"-20 Higher priority") forKey:@"vdtSliderLeft"];
+        [value setProperty:VDTLoc(self.class, @"+20 Lower priority") forKey:@"vdtSliderRight"];
         [value setProperty:@0 forKey:@"default"];
         [value setProperty:VDT_NICE_VALUE_KEY forKey:@"key"];
         [value setProperty:VEDETTE_IDENTIFIER forKey:@"defaults"];
-        // Protected targets keep the value editable while the switch stays locked.
-        [value setProperty:VDTTile(@"number", [self isProtectedTarget] ? VDTToneMuted : VDTToneAccent, VDTTileSide)
-            forKey:@"iconImage"];
         _valueSpecifier = value;
         [_specifiers addObject:value];
         // The owner shows the value row only while the saved switch is on. A

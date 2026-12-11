@@ -80,6 +80,8 @@
 "Scheduling priority (nice)" = "Scheduling priority (nice)";
 "Enable nice adjustment" = "Enable nice adjustment";
 "Nice value" = "Nice value";
+"-20 Higher priority" = "-20 Higher priority";
+"+20 Lower priority" = "+20 Lower priority";
 "Nice execution status" = "Nice execution status";
 "Check / retry nice" = "Check / retry nice";
 "Nice cannot be enabled for this protected process. The value can still be saved." = "Nice cannot be enabled for this protected process. The value can still be saved.";

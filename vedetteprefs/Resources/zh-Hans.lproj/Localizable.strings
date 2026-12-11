@@ -80,6 +80,8 @@
 "Scheduling priority (nice)" = "调度优先级（nice）";
 "Enable nice adjustment" = "启用 nice 调整";
 "Nice value" = "nice 值";
+"-20 Higher priority" = "-20 更优先";
+"+20 Lower priority" = "+20 更靠后";
 "Nice execution status" = "nice 执行状态";
 "Check / retry nice" = "检查 / 重试 nice";
 "Nice cannot be enabled for this protected process. The value can still be saved." = "此受保护进程不能启用 nice，但仍可保存数值。";

@@ -98,9 +98,9 @@ class NiceContracts(unittest.TestCase):
         ui=source('vedetteprefs/VDTNicePreferences.m')
         build=ui[ui.index('- (NSArray<PSSpecifier *> *)specifiers'):ui.index('- (id)readPreferenceValue:')]
         self.assertLess(build.index('[self refreshMatchingStatus];'),build.index('_buildingSpecifiers = NO;'))
-        self.assertIn('nice <= VDTNiceMaximum',ui)
+        self.assertIn('@(VDTNiceMaximum) forKey:@"max"',ui)
         self.assertIn('VDTNiceMinimum',ui)
-        self.assertIn('detail:[VDTNiceValueListController class] cell:PSLinkListCell',ui)
+        self.assertIn('[value setProperty:VDTSliderCell.class forKey:@"cellClass"];',ui)
         self.assertIn('VDTNiceSavePreference(',ui)
         self.assertNotIn('setValueForProcessConfigKey(',ui)
         self.assertIn('notify_cancel(_notifyToken)',ui)
