@@ -33,13 +33,15 @@ static NSString *VDTApplicationListPrefsToken(void) {
     self.view.tintColor = VDTAccentColor();
     self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
     VDTStyleTable(self.table);
+    // The list was just built from the current prefs: the first appearance
+    // must not rebuild it again (that doubled every icon load and cell).
+    self.vdtLastPrefsToken = VDTApplicationListPrefsToken();
     _searchController.searchBar.placeholder = VDTLoc(self.class, @"Search");
     VDTStyleSearchBar(_searchController.searchBar);
 }
 
-- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    UITableViewCell *cell = [super tableView:tableView cellForRowAtIndexPath:indexPath];
-    VDTStyleGroupedCell(cell, tableView, indexPath);
+- (void)vdtDecorateCell:(UITableViewCell *)cell atIndexPath:(NSIndexPath *)indexPath {
+    VDTStyleGroupedCell(cell, self.table, indexPath);
     PSSpecifier *specifier = [self specifierAtIndexPath:indexPath];
     NSString *identifier = [specifier propertyForKey:@"applicationIdentifier"];
     if ([identifier isKindOfClass:NSString.class] && identifier.length) {
@@ -47,7 +49,38 @@ static NSString *VDTApplicationListPrefsToken(void) {
         BOOL on = VDTListConfigurationEnabled(identifier, VDTConfigTypeApp, [prefs isKindOfClass:NSDictionary.class] ? prefs : nil);
         VDTApplyChipAccessory(cell, on ? VDTLoc(self.class, @"On") : nil, VDTToneAccent, YES);
     }
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *cell = [super tableView:tableView cellForRowAtIndexPath:indexPath];
+    [self vdtDecorateCell:cell atIndexPath:indexPath];
     return cell;
+}
+
+// AltList calls reloadSpecifier: once per app as each icon arrives. A row
+// reload rebuilds the cell (UIKit's square inset-grouped background flashes
+// before our card) and dozens of them on first open stall scrolling. For app
+// rows only the icon changed: refresh the visible cell in place instead.
+- (void)reloadSpecifier:(PSSpecifier *)specifier {
+    NSString *identifier = [specifier propertyForKey:@"applicationIdentifier"];
+    NSInteger index = [self indexOfSpecifier:specifier];
+    if (![identifier isKindOfClass:NSString.class] || !identifier.length || index == NSNotFound) {
+        [super reloadSpecifier:specifier];
+        return;
+    }
+    NSIndexPath *indexPath = [self indexPathForIndex:index];
+    UITableViewCell *cell = indexPath ? [self.table cellForRowAtIndexPath:indexPath] : nil;
+    if (!cell) return;  // off screen: cellForRow picks the icon up later
+    SEL refresh = NSSelectorFromString(@"refreshCellContentsWithSpecifier:");
+    if (![cell respondsToSelector:refresh]) {
+        [super reloadSpecifier:specifier];
+        return;
+    }
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+    [cell performSelector:refresh withObject:specifier];
+#pragma clang diagnostic pop
+    [self vdtDecorateCell:cell atIndexPath:indexPath];
 }
 
 VDT_STYLED_TABLE_HOOKS(VDTApplicationListSubcontrollerController)
