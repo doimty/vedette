@@ -59,7 +59,7 @@ def detail_contract(source):
         'memoryInactiveSpec = [PSTextFieldSpecifier',
         'PSSpecifier *jetsamGroupSpec',
         'PSSpecifier *jetsamEnabledSpec',
-        'jetsamBandSpec = [PSTextFieldSpecifier',
+        'PSSpecifier *jetsamBandSpec',
         '[rootSpecifiers addObject:jetsamBandSpec];',
     ]
     positions = [source.index(token) for token in order]

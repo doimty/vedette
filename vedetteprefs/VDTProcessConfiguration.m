@@ -5,6 +5,9 @@
 
 #import "VDTProcessConfiguration.h"
 #import "VDTSliderCell.h"
+#import "../VDTJetsamPolicy.h"
+#include <sys/sysctl.h>
+#include <stdlib.h>
 #import "VDTApplicationListSubcontrollerController.h"
 #import "../VDTShared.h"
 #import "VDTPrefsStore.h"
@@ -710,7 +713,7 @@ static UITextField *VDTFindTextField(UIView *view) {
 
         //Reclaim priority rule
         PSSpecifier *jetsamGroupSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Reclaim priority") target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
-        [jetsamGroupSpec setProperty:VDTLoc(self.class, @"Higher bands are reclaimed later; 0 = idle.") forKey:@"footerText"];
+        [jetsamGroupSpec setProperty:VDTLoc(self.class, @"Only the bands iOS really defines are offered. Higher bands are reclaimed later; 0 = idle.") forKey:@"footerText"];
         [rootSpecifiers addObject:jetsamGroupSpec];
 
         PSSpecifier *jetsamEnabledSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Enable reclaim priority rule") target:self set:@selector(setResourceRuleValue:specifier:) get:@selector(readResourceRuleValue:) detail:nil cell:PSSwitchCell edit:nil];
@@ -721,15 +724,15 @@ static UITextField *VDTFindTextField(UIView *view) {
         [jetsamEnabledSpec setProperty:VDTTile(@"arrow.3.trianglepath", locked ? VDTToneMuted : VDTToneAccent, VDTTileSide) forKey:@"iconImage"];
         [rootSpecifiers addObject:jetsamEnabledSpec];
 
-        PSTextFieldSpecifier* jetsamBandSpec = [PSTextFieldSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Priority band") target:self set:@selector(setResourceRuleValue:specifier:) get:@selector(readResourceRuleValue:) detail:nil cell:PSEditTextCell edit:nil];
-        [jetsamBandSpec setKeyboardType:UIKeyboardTypeNumbersAndPunctuation autoCaps:UITextAutocapitalizationTypeNone autoCorrection:UITextAutocorrectionTypeNo];
+        // Stop slider (same cell as nice): only the named bands the engine
+        // applies on this iOS (VDTJetsamSelectableBands); saved on release.
+        PSSpecifier *jetsamBandSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Priority band") target:self set:@selector(setResourceRuleValue:specifier:) get:@selector(readResourceRuleValue:) detail:nil cell:PSStaticTextCell edit:nil];
         [jetsamBandSpec setProperty:@(!locked) forKey:@"enabled"];
-        [jetsamBandSpec setPlaceholder:@"16"];
         [jetsamBandSpec setProperty:@"priority" forKey:@"key"];
         [jetsamBandSpec setProperty:@"jetsamRules" forKey:@"vdtRuleSection"];
         [jetsamBandSpec setProperty:VDTLoc(self.class, @"Priority band") forKey:@"label"];
+        [self vdtConfigureJetsamBandSlider:jetsamBandSpec];
         [rootSpecifiers addObject:jetsamBandSpec];
-        [jetsamBandSpec setProperty:VDTTile(@"list.number", locked ? VDTToneMuted : VDTToneAccent, VDTTileSide) forKey:@"iconImage"];
         [jetsamEnabledSpec setProperty:@[jetsamBandSpec] forKey:@"vdtDisclosureRows"];
 
         if ([self configurationType] == VDTConfigTypeExtension) {
@@ -894,6 +897,63 @@ static UITextField *VDTFindTextField(UIView *view) {
         [self vdtReloadIndependentRules];
         [self vdtRefreshCheckResults];
     }
+}
+
+// Reclaim priority slider stops for the running kernel. The kernel scale
+// differs (iOS 15: 0-21, iOS 16+: 0-210), so the stops come from the same
+// policy table the engine plans with; a saved value off these stops is shown
+// as such and is never rewritten until the user moves the slider.
+static int32_t VDTCurrentDarwinMajor(void) {
+    char release[96] = {}; size_t length = sizeof(release);
+    if (sysctlbyname("kern.osrelease", release, &length, NULL, 0) || length < 2 || length > sizeof(release)) return 0;
+    release[sizeof(release) - 1] = 0;
+    long major = strtol(release, NULL, 10);
+    return major > 0 && major < INT32_MAX ? (int32_t)major : 0;
+}
+
+static NSString *VDTJetsamBandTitleKey(VDTJetsamNamedBand name) {
+    switch (name) {
+        case VDTJetsamNamedIdle: return @"Idle band";
+        case VDTJetsamNamedBackground: return @"Background band";
+        case VDTJetsamNamedMail: return @"Mail band";
+        case VDTJetsamNamedPhone: return @"Phone band";
+        case VDTJetsamNamedUISupport: return @"UI support band";
+        case VDTJetsamNamedForegroundSupport: return @"Foreground support band";
+        case VDTJetsamNamedForeground: return @"Foreground band";
+        case VDTJetsamNamedAudioAndAccessory: return @"Audio and accessory band";
+        case VDTJetsamNamedConductor: return @"Conductor band";
+        case VDTJetsamNamedDriverApple: return @"Apple driver band";
+        case VDTJetsamNamedHome: return @"Home band";
+        case VDTJetsamNamedExecutive: return @"Executive band";
+        case VDTJetsamNamedImportant: return @"Important band";
+        case VDTJetsamNamedCritical: return @"Critical band";
+        case VDTJetsamNamedMaximum: return @"Maximum band";
+        default: return nil;
+    }
+}
+
+- (void)vdtConfigureJetsamBandSlider:(PSSpecifier *)specifier {
+    int32_t bands[32]; VDTJetsamNamedBand names[32];
+    size_t count = VDTJetsamSelectableBands(VDTCurrentDarwinMajor(), bands, names, 32);
+    if (count == 0 || count > 32) return; // unknown kernel: no stops, row stays read-only
+    NSMutableArray<NSNumber *> *stops = [NSMutableArray arrayWithCapacity:count];
+    NSMutableArray<NSString *> *titles = [NSMutableArray arrayWithCapacity:count];
+    NSNumber *home = nil;
+    for (size_t i = 0; i < count; i++) {
+        [stops addObject:@(bands[i])];
+        NSString *key = VDTJetsamBandTitleKey(names[i]);
+        [titles addObject:key ? VDTLoc(self.class, key) : @""];
+        if (names[i] == VDTJetsamNamedHome) home = @(bands[i]);
+    }
+    [specifier setProperty:VDTSliderCell.class forKey:@"cellClass"];
+    [specifier setProperty:@YES forKey:@"vdtSlider"];
+    [specifier setProperty:stops forKey:@"vdtSliderStops"];
+    [specifier setProperty:titles forKey:@"vdtSliderStopTitles"];
+    if (home) [specifier setProperty:home forKey:@"vdtSliderUnsetStop"];
+    [specifier setProperty:VDTLoc(self.class, @"Not set") forKey:@"vdtSliderUnsetTitle"];
+    [specifier setProperty:VDTLoc(self.class, @"%ld · not a real band") forKey:@"vdtSliderOffStopFormat"];
+    [specifier setProperty:VDTLoc(self.class, @"Reclaimed sooner") forKey:@"vdtSliderLeft"];
+    [specifier setProperty:VDTLoc(self.class, @"Reclaimed later") forKey:@"vdtSliderRight"];
 }
 
 - (id)readResourceRuleValue:(PSSpecifier*)specifier{

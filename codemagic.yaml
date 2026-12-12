@@ -8,7 +8,7 @@ workflows:
     environment:
       xcode: 16.4
       vars:
-        PACKAGE_VERSION: 1.2.3
+        PACKAGE_VERSION: 1.2.4
         FINALPACKAGE: 1
     scripts:
       - name: Toolchain

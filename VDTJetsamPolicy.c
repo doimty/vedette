@@ -194,3 +194,32 @@ VDTJetsamPlan VDTPlanJetsamRule(const VDTJetsamRule *rule,
     }
     return plan;
 }
+
+static int32_t bandValue(const NamedBand *entry, int32_t major) {
+    return major == 21 ? entry->darwin21 : entry->darwin22Plus;
+}
+
+size_t VDTJetsamSelectableBands(int32_t major, int32_t *bands,
+    VDTJetsamNamedBand *names, size_t capacity) {
+    if (!VDTPolicyDarwinMajorIsKnown(major)) return 0;
+    size_t count = 0;
+    // Primary names come first in namedBands and ascend; a later alias with
+    // the same number (Default, Telephony, ElevatedInactive) is skipped.
+    for (size_t i = 0; i < sizeof(namedBands) / sizeof(namedBands[0]); ++i) {
+        const NamedBand *entry = &namedBands[i];
+        if (entry->bandClass != VDTJetsamBandNamedDefined || major < entry->firstDarwin) continue;
+        int32_t value = bandValue(entry, major);
+        if (VDTClassifyJetsamBand(major, value) != VDTJetsamBandNamedDefined) continue;
+        bool alias = false;
+        for (size_t k = 0; k < i && !alias; ++k)
+            alias = namedBands[k].bandClass == VDTJetsamBandNamedDefined && major >= namedBands[k].firstDarwin
+                && bandValue(&namedBands[k], major) == value;
+        if (alias) continue;
+        if (count < capacity) {
+            if (bands) bands[count] = value;
+            if (names) names[count] = entry->name;
+        }
+        count++;
+    }
+    return count;
+}

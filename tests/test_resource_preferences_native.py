@@ -26,7 +26,7 @@ ROW_FIELDS = {
     'memoryActiveSpec': ('memoryRules', 'active', 'PSEditTextCell'),
     'memoryInactiveSpec': ('memoryRules', 'inactive', 'PSEditTextCell'),
     'jetsamEnabledSpec': ('jetsamRules', 'enabled', 'PSSwitchCell'),
-    'jetsamBandSpec': ('jetsamRules', 'priority', 'PSEditTextCell'),
+    'jetsamBandSpec': ('jetsamRules', 'priority', 'PSStaticTextCell'),
 }
 NICE_GUARD = '''        if ([self configurationType] == VDTConfigTypeApp || [self configurationType] == VDTConfigTypeDaemon ||
             [self configurationType] == VDTConfigTypeExtension) {

@@ -388,3 +388,24 @@
 "Reclaim priority follows containing app" = "Reclaim priority follows containing app";
 "Your current rules are kept as a backup." = "Your current rules are kept as a backup.";
 "sec" = "sec";
+
+"Only the bands iOS really defines are offered. Higher bands are reclaimed later; 0 = idle." = "Only the bands iOS really defines are offered. Higher bands are reclaimed later; 0 = idle.";
+"Idle band" = "Idle band";
+"Background band" = "Background band";
+"Mail band" = "Mail band";
+"Phone band" = "Phone band";
+"UI support band" = "UI support band";
+"Foreground support band" = "Foreground support band";
+"Foreground band" = "Foreground band";
+"Audio and accessory band" = "Audio and accessory band";
+"Conductor band" = "Conductor band";
+"Apple driver band" = "Apple driver band";
+"Home band" = "Home band";
+"Executive band" = "Executive band";
+"Important band" = "Important band";
+"Critical band" = "Critical band";
+"Maximum band" = "Maximum band";
+"Not set" = "Not set";
+"%ld · not a real band" = "%ld · not a real band";
+"Reclaimed sooner" = "Reclaimed sooner";
+"Reclaimed later" = "Reclaimed later";

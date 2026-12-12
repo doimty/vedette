@@ -238,8 +238,36 @@ static void test_system_disabled_invalid(void) {
     assert(fake.count == 0);
 }
 
+// The UI offers exactly the plan-ready named bands, ascending and unique.
+static void test_selectable_bands(void) {
+    static const int32_t d21[] = {0, 3, 4, 5, 8, 9, 10, 12, 13, 15, 16, 17, 18, 19, 21};
+    int32_t bands[32]; VDTJetsamNamedBand names[32];
+    size_t count = VDTJetsamSelectableBands(21, bands, names, 32);
+    assert(count == sizeof(d21) / sizeof(d21[0]));
+    for (size_t i = 0; i < count; ++i) {
+        assert(bands[i] == d21[i]);
+        assert(VDTClassifyJetsamBand(21, bands[i]) == VDTJetsamBandNamedDefined);
+    }
+    assert(names[0] == VDTJetsamNamedIdle && names[3] == VDTJetsamNamedPhone && names[10] == VDTJetsamNamedHome
+        && names[12] == VDTJetsamNamedImportant && names[13] == VDTJetsamNamedCritical && names[14] == VDTJetsamNamedMaximum);
+    for (size_t v = 1; v < sizeof(versions) / sizeof(versions[0]); ++v) {
+        size_t modern = VDTJetsamSelectableBands(versions[v], bands, names, 32);
+        assert(modern == count);
+        for (size_t i = 0; i < modern; ++i) assert(bands[i] == d21[i] * 10);
+    }
+    for (int32_t band = -2; band <= 999; ++band) {
+        bool offered = false;
+        for (size_t i = 0; i < count; ++i) if (d21[i] == band) offered = true;
+        assert(offered == (VDTClassifyJetsamBand(21, band) == VDTJetsamBandNamedDefined));
+    }
+    assert(VDTJetsamSelectableBands(20, bands, names, 32) == 0);
+    assert(VDTJetsamSelectableBands(21, bands, names, 4) == count && bands[3] == 5);
+    assert(VDTJetsamSelectableBands(21, NULL, NULL, 0) == count);
+}
+
 int main(void) {
     test_named();
+    test_selectable_bands();
     test_raw_and_boundaries();
     test_typed_and_unknown();
     test_system_disabled_invalid();

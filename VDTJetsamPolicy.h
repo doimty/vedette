@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #ifndef VDTJetsamPolicy_h
 #define VDTJetsamPolicy_h
+#include <stddef.h>
 #include "VDTMemoryPolicy.h" // shared typed-input, record, plan and inheritance API
 #ifdef __cplusplus
 extern "C" {
@@ -85,6 +86,14 @@ VDTJetsamBandClass VDTClassifyJetsamBand(int32_t targetDarwinMajor, int32_t band
 // and special SET values are retained for diagnosis but unsupported for plans.
 VDTJetsamPlan VDTPlanJetsamRule(const VDTJetsamRule *rule,
     int32_t targetDarwinMajor, bool priorOverride);
+// Bands the UI may offer on this Darwin: exactly the named bands a plan
+// accepts (VDTJetsamBandNamedDefined), ascending, one entry per number (an
+// alias such as Default=Important reports its primary name). Unnamed gaps
+// seen on devices (6/7/11/14/20 on iOS 15), managed/reserved, freezer,
+// internal and special SET values are never offered. Returns the number of
+// bands (capacity permitting); 0 for an unknown Darwin.
+size_t VDTJetsamSelectableBands(int32_t targetDarwinMajor, int32_t *bands,
+    VDTJetsamNamedBand *names, size_t capacity);
 
 #ifdef __cplusplus
 }

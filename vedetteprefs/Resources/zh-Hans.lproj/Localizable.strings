@@ -388,3 +388,24 @@
 "Reclaim priority follows containing app" = "回收优先级跟随所属 App";
 "Your current rules are kept as a backup." = "当前规则会保留为备份。";
 "sec" = "秒";
+
+"Only the bands iOS really defines are offered. Higher bands are reclaimed later; 0 = idle." = "只提供 iOS 真实定义的档位。档位越高越晚被回收；0 = 空闲。";
+"Idle band" = "空闲";
+"Background band" = "后台";
+"Mail band" = "后台任务";
+"Phone band" = "电话";
+"UI support band" = "界面辅助";
+"Foreground support band" = "前台辅助";
+"Foreground band" = "前台";
+"Audio and accessory band" = "音频与配件";
+"Conductor band" = "Conductor";
+"Apple driver band" = "Apple 驱动";
+"Home band" = "主屏幕";
+"Executive band" = "系统核心";
+"Important band" = "重要";
+"Critical band" = "关键";
+"Maximum band" = "最高";
+"Not set" = "未设置";
+"%ld · not a real band" = "%ld · 非真实档位";
+"Reclaimed sooner" = "更早回收";
+"Reclaimed later" = "更晚回收";
