@@ -142,7 +142,7 @@ def ui_contract(sources):
     has(subtitle, 'VDTHasProcessConfig(identifier, VDTConfigTypeExtension, snapshot)',
         'VDTListConfigurationEnabled(identifier, VDTConfigTypeExtension, snapshot)',
         '@"Follows app"', '@"Independent · Off"', '@"Independent · On"',
-        '@"Follows app · On"', '@"Follows app · Off"')
+        '@"Follows app · On"', 'VDTNiceHasIndependentRule(identifier, VDTConfigTypeExtension, snapshot)')
     detail = sources[DETAIL]
     button = function_source(detail, '- (void)confirmFollowContainingApp')
     has(button, 'if ([self configurationType] != VDTConfigTypeExtension) return;', 'UIAlertActionStyleDestructive',

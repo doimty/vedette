@@ -2,10 +2,38 @@
 #import "VDTNavChrome.h"
 #import "VDTTheme.h"
 
+// Title box sized from the label's live intrinsic size. The old fixed frame
+// was measured before the view joined a window, so with larger Dynamic Type
+// the scaled font (17 -> 22 pt) outgrew it and the title read "Reyn...".
+@interface VDTNavTitleBox : UIView
+@property (nonatomic, strong) UILabel *label;
+@end
+
+@implementation VDTNavTitleBox
+- (CGSize)intrinsicContentSize {
+    CGSize size = self.label.intrinsicContentSize;
+    return CGSizeMake(ceil(size.width), ceil(MAX(size.height, 22)));
+}
+- (CGSize)sizeThatFits:(CGSize)size { (void)size; return self.intrinsicContentSize; }
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    self.label.frame = self.bounds;
+}
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    [self invalidateIntrinsicContentSize];
+    [self.superview setNeedsLayout];
+}
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    [self invalidateIntrinsicContentSize];
+}
+@end
+
 @implementation VDTNavChrome {
     __weak UIViewController *_controller;
     UILabel *_label;
-    UIView *_box;
+    VDTNavTitleBox *_box;
     CGFloat _alpha;
 }
 
@@ -20,7 +48,12 @@
     _label.alpha = 0;
     _label.accessibilityTraits = UIAccessibilityTraitHeader;
     // Fade the label, never the titleView: UIKit resets titleView alpha.
-    _box = [UIView new];
+    _label.textAlignment = NSTextAlignmentCenter;
+    _label.lineBreakMode = NSLineBreakByTruncatingTail;
+    _box = [VDTNavTitleBox new];
+    _box.label = _label;
+    // The bar may still compress a really long name between its buttons.
+    [_box setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
     [_box addSubview:_label];
     [self setTitle:title];
     controller.navigationItem.titleView = _box;
@@ -41,11 +74,10 @@
 
 - (void)setTitle:(NSString *)title {
     _label.text = title ?: @"";
-    [_label sizeToFit];
-    CGRect frame = _label.frame;
-    frame.size.width = MIN(frame.size.width, 220);
-    _label.frame = frame;
-    _box.frame = CGRectMake(0, 0, frame.size.width, frame.size.height);
+    CGSize size = _box.intrinsicContentSize;
+    _box.frame = CGRectMake(0, 0, size.width, size.height);
+    [_box invalidateIntrinsicContentSize];
+    [_box.superview setNeedsLayout];
     _box.accessibilityLabel = _label.text;
 }
 

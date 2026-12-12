@@ -404,7 +404,7 @@ static void check_subtitles(void) {
     NSDictionary *resourceOnly = booleans(@[@[@"extensionConfigs", @[rec(VDTConfigTypeExtension, identifier, @{})]],
         @[@"memoryRules", @[rec(VDTConfigTypeExtension, identifier, @{@"enabled": CFBOOL(YES)})]]]);
     REQ("subtitle.resource-only", [VDTListExtensionSubtitleKey(identifier, resourceOnly)
-        isEqual:@"Follows app · On"]);
+        isEqual:@"Independent · On"]);
     NSDictionary *cpuDisabledNice = one(VDTConfigTypeExtension, identifier,
         @{@"enabled": CFBOOL(NO), @"percentage": @80, VDT_NICE_ENABLED_KEY: CFBOOL(YES)});
     REQ("subtitle.cpu-disabled-nice", [VDTListExtensionSubtitleKey(identifier, cpuDisabledNice)
@@ -416,7 +416,10 @@ static void check_subtitles(void) {
         isEqual:@"Follows app"]);
     REQ("subtitle.nice-value-only", [VDTListExtensionSubtitleKey(identifier,
         one(VDTConfigTypeExtension, identifier, @{VDT_NICE_VALUE_KEY: @5}))
-        isEqual:@"Follows app · Off"]);
+        isEqual:@"Independent · Off"]);
+    REQ("subtitle.nice-only-on", [VDTListExtensionSubtitleKey(identifier,
+        one(VDTConfigTypeExtension, identifier, @{VDT_NICE_ENABLED_KEY: CFBOOL(YES), VDT_NICE_VALUE_KEY: @-16}))
+        isEqual:@"Independent · On"]);
 }
 
 static void check_grouping(void) {

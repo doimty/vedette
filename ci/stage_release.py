@@ -18,7 +18,7 @@ def stage_release(stage,scheme):
     text=control.read_text();fields=dict(line.split(':',1) for line in text.splitlines() if ':' in line)
     package=fields.get('Package','').strip();version=fields.get('Version','').strip()
     print('Staged control: Package='+package+' Version='+version)
-    if package!='com.doimty.vedette' or not (version=='1.2.4' or version.startswith('1.2.4-') or version.startswith('1.2.4+')):
+    if package!='com.doimty.vedette' or not (version=='1.2.5' or version.startswith('1.2.5-') or version.startswith('1.2.5+')):
         raise ValueError('wrong staged package/version: '+package+' '+version)
     if fields.get('Architecture','').strip()!=ARCH[scheme]: raise ValueError('staged scheme/architecture mismatch')
     old='Depends: firmware (>= 15.0), roothide, preferenceloader, mobilesubstrate (>= 0.9.5000), com.opa334.altlist'

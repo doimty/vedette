@@ -112,7 +112,8 @@ def list_contract(source):
     subtitle = function_source(source, LIST_FUNCS[2])
     assert 'NSDictionary *snapshot = prefs ?: getPrefs();' in subtitle
     assert 'VDTHasProcessConfig(identifier, VDTConfigTypeExtension, snapshot)' in subtitle
-    for text in (SUBTITLE_RESOURCE, SUBTITLE_CPU, '"Follows app · Off"',
+    assert 'VDTNiceHasIndependentRule(identifier, VDTConfigTypeExtension, snapshot)' in subtitle
+    for text in (SUBTITLE_RESOURCE, SUBTITLE_CPU,
                  '"Follows app"', '"Independent · Off"'):
         assert text in subtitle, 'missing subtitle distinction: ' + text
     grouped = function_source(source, LIST_FUNCS[4])

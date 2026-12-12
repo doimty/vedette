@@ -36,15 +36,15 @@ NSString *VDTListExtensionSubtitleKey(NSString *identifier, NSDictionary *prefs)
     NSDictionary *snapshot = prefs ?: getPrefs();
     BOOL cpuOwn = VDTHasProcessConfig(identifier, VDTConfigTypeExtension, snapshot);
     BOOL enabled = VDTListConfigurationEnabled(identifier, VDTConfigTypeExtension, snapshot);
-    // Short status labels; the list groups enabled rules separately.
-    if (enabled) return cpuOwn ? @"Independent · On" : @"Follows app · On";
-    BOOL otherOwn = VDTHasProcessResourceRule(identifier, VDTConfigTypeExtension, @"memoryRules", snapshot)
+    // Any rule of the extension's own (CPU, nice, memory or reclaim priority)
+    // makes it independent, matching the detail page's "Follows app" chip;
+    // CPU alone used to decide, so a nice-only extension read "Follows app".
+    BOOL own = cpuOwn || VDTNiceHasIndependentRule(identifier, VDTConfigTypeExtension, snapshot)
+        || VDTHasProcessResourceRule(identifier, VDTConfigTypeExtension, @"memoryRules", snapshot)
         || VDTHasProcessResourceRule(identifier, VDTConfigTypeExtension, @"jetsamRules", snapshot);
-    for (NSString *key in @[VDT_NICE_ENABLED_KEY, VDT_NICE_VALUE_KEY, VDT_NICE_REVISION_KEY]) {
-        if (valueForProcessConfigKeyWithPrefs(identifier, key, nil, VDTConfigTypeExtension, snapshot)) otherOwn = YES;
-    }
-    if (!cpuOwn && otherOwn) return @"Follows app · Off";
-    return cpuOwn ? @"Independent · Off" : @"Follows app";
+    // Short status labels; the list groups enabled rules separately.
+    if (enabled) return own ? @"Independent · On" : @"Follows app · On";
+    return own ? @"Independent · Off" : @"Follows app";
 }
 
 NSUInteger VDTListEnabledRuleCount(VDTConfigType type, NSDictionary *prefs) {
