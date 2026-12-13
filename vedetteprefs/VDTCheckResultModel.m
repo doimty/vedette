@@ -236,14 +236,16 @@ static VDTCheckSummary VDTCheckResourceSummary(NSDictionary *receipt, NSString *
         (receipt[@"configurationValid"] && !VDTCheckTrue(receipt[@"configurationValid"]))) return result;
     NSDictionary *summaries = VDTCheckDictionary(receipt[@"summaries"]);
     NSDictionary *summary = VDTCheckDictionary(summaries[side]);
-    NSDictionary *latest = VDTCheckLatestCheck(receipt);
     NSNumber *version = VDTCheckInteger(summary[@"version"]), *batch = VDTCheckInteger(summary[@"batch"]);
     NSNumber *rowBatch = VDTCheckInteger(receipt[@"checkBatch"]);
-    if (!summary || !latest || !version || version.longLongValue != 1 || !batch || batch.longLongValue <= 0 ||
-        !rowBatch || rowBatch.longLongValue <= 0 || ![batch isEqual:rowBatch] || ![batch isEqual:latest[@"batch"]] ||
+    // The row's own batch is the authority. A later partial pass (retry,
+    // single-process check) that did not touch this rule advances other rows'
+    // batches without making this row's evidence stale; the latest full-scan
+    // attempt is shown separately and is not a gate.
+    if (!summary || !version || version.longLongValue != 1 || !batch || batch.longLongValue <= 0 ||
+        !rowBatch || rowBatch.longLongValue <= 0 || ![batch isEqual:rowBatch] ||
         ![VDTCheckString(summary[@"scope"]) isEqual:@"identified-targets"] ||
-        !VDTCheckBoolean(summary[@"enumerationComplete"]) ||
-        ![summary[@"enumerationComplete"] isEqual:latest[@"enumerationComplete"]]) return result;
+        !VDTCheckBoolean(summary[@"enumerationComplete"])) return result;
     // No numeric/string/Boolean coercion or inferred missing zeros. Every count
     // belongs to this one batch and must fit the portable helper's bounded sum.
     for (NSString *key in @[@"total", @"applied", @"restored", @"failed", @"pending", @"unknown", @"disabled"]) {
@@ -538,10 +540,29 @@ static NSDictionary *VDTCheckRow(NSString *title, NSDictionary *rule, NSDictiona
         ? VDTCheckText(localize, @"No") : VDTCheckTrue(rule[@"settingsAvailable"]) ? VDTCheckText(localize, @"Yes") : nil, localize);
     VDTCheckDiagnostic(diagnostics, @"configurationValid", @"Saved settings valid", unavailable ? nil
         : invalid ? VDTCheckText(localize, @"No") : VDTCheckTrue(rule[@"configurationValid"]) ? VDTCheckText(localize, @"Yes") : nil, localize);
-    return @{@"title": VDTCheckText(localize, title), @"state": state, @"tone": tone,
+    // Raw saved value for the home-page chip, which formats it itself:
+    // chipState "value" (chipValue set), "off" (rule absent/disabled) or "other".
+    NSString *chipState = @"other"; id chipValue = nil;
+    if (!unavailable && !invalid && !paused) {
+        id enabled = rule[nice ? @"requestedEnabled" : @"enabled"];
+        if (!rule || VDTCheckFalse(rule[@"present"]) || VDTCheckFalse(enabled)) chipState = @"off";
+        else if (VDTCheckTrue(enabled)) {
+            if (nice) chipValue = VDTCheckInteger(rule[@"value"]);
+            else if (!memory) chipValue = VDTCheckInteger(rule[@"priority"]);
+            else {
+                NSNumber *active = VDTCheckInteger(rule[@"active"]), *inactive = VDTCheckInteger(rule[@"inactive"]);
+                if (active && inactive) chipValue = @[active, inactive];
+            }
+            if (chipValue) chipState = @"value";
+        }
+    }
+    NSMutableDictionary *model = [@{@"title": VDTCheckText(localize, title), @"state": state, @"tone": tone,
         @"compactState": compactDisplay, @"compactTone": compactTone,
         @"summary": [summary componentsJoinedByString:@"\n"], @"timestamp": timestamp, @"scope": scope,
-        @"coreFields": core, @"diagnosticFields": diagnostics};
+        @"coreFields": core, @"diagnosticFields": diagnostics,
+        @"chipKind": nice ? @"nice" : memory ? @"memory" : @"priority", @"chipState": chipState} mutableCopy];
+    if (chipValue) model[@"chipValue"] = chipValue;
+    return model;
 }
 NSArray<NSDictionary *> *VDTCheckResultModels(NSDictionary *niceRule, NSDictionary *niceReceipt,
     NSDictionary *memoryRule, NSDictionary *jetsamRule, NSDictionary *resourceReceipt,

@@ -42,7 +42,10 @@ NSString *VDTNiceRuleKey(VDTConfigType type, NSString *identifier) {
         [identifier rangeOfString:[NSString stringWithFormat:@"%C", (unichar)0]].location != NSNotFound) return nil;
     return [NSString stringWithFormat:@"%lu:%@", (unsigned long)type, identifier];
 }
-NSString *VDTNiceStateDirectory(void) { return jbroot(@"/var/tmp/com.doimty.vedette.nice"); }
+// Fixed rootfs paths (no jbroot, no NSSearchPath): runningboardd (root) and
+// Preferences (mobile) must agree. state/ is created root:wheel 0755 by the
+// root writer (VDTNiceStoreOpen); the old /var/tmp stores are ignored.
+NSString *VDTNiceStateDirectory(void) { return @"/var/mobile/Library/Caches/com.doimty.vedette/state/nice"; }
 NSString *VDTNiceBootToken(void) {
     struct timeval boot = {}; size_t length = sizeof(boot);
     if (sysctlbyname("kern.boottime", &boot, &length, NULL, 0) || length != sizeof(boot) ||

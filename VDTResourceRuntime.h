@@ -14,6 +14,7 @@ void vdt_resource_begin_check(NSArray<NSDictionary *> *targets, BOOL enumeration
 void vdt_resource_reconcile(NSArray<NSDictionary *> *targets);
 void vdt_resource_publish(void);
 NSTimeInterval vdt_resource_next_retry_delay(void);
+NSArray<NSDictionary *> *vdt_resource_due_targets(NSArray<NSDictionary *> *targets);
 BOOL vdt_resource_restore_all(void);
 // Re-reads only instances with a durable record and calls apply(target) for
 // each one not waiting on a backoff deadline. Returns how many kernel SETs ran.

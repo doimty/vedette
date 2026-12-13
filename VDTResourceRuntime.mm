@@ -20,7 +20,18 @@ static NSDictionary *resourceConfiguration;
 static NSString *resourceBoot, *resourceRestoreNonce;
 static BOOL resourceLoaded, resourceWrites, resourcePaused;
 static NSDictionary *resourceCurrentPrefs;
-static NSDictionary *resourcePreviousRows;
+// Display batches. begin_check opens a FULL batch; any row written outside an
+// open batch (retry, RunningBoard state change, drift check) opens a PARTIAL
+// one. Rows are never cleared per batch: a pass replaces only the rows it
+// touches, and only a full batch over a complete process list may mark the
+// untouched rows historicalOnly (at publish).
+static BOOL resourceBatchOpen, resourceBatchFull;
+static NSMutableSet<NSString *> *resourceBatchTouched;
+static uint32_t resourceLatestFullBatch;
+// Due keys already expired when the latest retry pass started.
+static NSSet<NSString *> *resourceRetrySweep;
+static double resourceRetrySweepAt;
+static NSDictionary *resourceLastPublishedStable;
 static BOOL resourceGlobalConfigurationValid, resourceEnumerationComplete;
 static uint32_t resourceCheckBatch;
 static int resourceScanError;
@@ -207,11 +218,38 @@ static NSDictionary *resourceSideReceipt(NSDictionary *row, NSString *side) {
     }
     return value;
 }
+// Comparison form of a row/receipt: drops batch numbers and timestamps,
+// which change on every pass even when the result itself did not.
+static id resourceStable(id value) {
+    if ([value isKindOfClass:NSDictionary.class]) {
+        NSMutableDictionary *result = [NSMutableDictionary dictionary];
+        for (id key in value) {
+            if ([key isKindOfClass:NSString.class] && ([key isEqual:@"checkBatch"] || [key isEqual:@"batch"] ||
+                [key isEqual:@"attemptedAt"] || [key hasSuffix:@"checkedAt"] || [key hasSuffix:@"CheckedAt"] ||
+                [key hasSuffix:@"ObservedAt"] || [key hasSuffix:@"ReadStartedAt"])) continue;
+            result[key] = resourceStable(value[key]);
+        }
+        return result;
+    }
+    if ([value isKindOfClass:NSArray.class]) {
+        NSMutableArray *result = [NSMutableArray arrayWithCapacity:[value count]];
+        for (id item in value) [result addObject:resourceStable(item)];
+        return result;
+    }
+    return value;
+}
+static void resourceAdvanceBatch(void) { resourceCheckBatch = resourceCheckBatch == UINT32_MAX ? 1 : resourceCheckBatch + 1; }
+static void resourceOpenPartialBatch(void) {
+    resourceAdvanceBatch(); resourceBatchOpen = YES; resourceBatchFull = NO; resourceBatchTouched = nil;
+    if (!resourceRows) resourceRows = [NSMutableDictionary dictionary];
+    if (!resourceRowsByInstance) resourceRowsByInstance = [NSMutableDictionary dictionary];
+}
 static NSDictionary *resourceSummary(NSDictionary *instances, NSString *side) {
     VDTResourceSummaryCounts counts = {};
     BOOL memory = [side isEqual:@"memory"];
     for (NSDictionary *row in instances.allValues) {
-        if (![row[@"checkBatch"] isEqual:@(resourceCheckBatch)]) continue;
+        // Every live instance of the rule, each with its own latest result.
+        // A partial pass updates one instance without dropping its siblings.
         ++counts.total;
         NSString *state = row[side];
         if ([row[@"state"] isEqual:@"store-error"] || [row[@"state"] isEqual:@"configuration-invalid"]) {
@@ -247,6 +285,7 @@ static NSDictionary *resourceSummary(NSDictionary *instances, NSString *side) {
 static void resourceRow(NSDictionary *target, NSString *state, NSDictionary *detail) {
     NSString *key = VDTNiceRuleKey((VDTConfigType)[target[VDTConfigTypeKey] unsignedIntegerValue], target[VDTTargetNameKey]);
     if (!key) return;
+    if (!resourceBatchOpen) resourceOpenPartialBatch();
     NSMutableDictionary *row = [@{@"state": state, @"pid": target[VDTTargetPidKey],
         @"checkedAt": resourceReceiptTime(), @"boot": resourceBoot ?: @"",
         @"type": target[VDTConfigTypeKey], @"identifier": target[VDTTargetNameKey],
@@ -322,11 +361,15 @@ static void resourceRow(NSDictionary *target, NSString *state, NSDictionary *det
     aggregate[@"ruleKey"] = key;
     aggregate[@"instances"] = liveInstances;
     aggregate[@"readback"] = readback;
-    if (resourceCheckBatch) {
-        aggregate[@"checkBatch"] = @(resourceCheckBatch);
-        aggregate[@"summaries"] = @{@"memory": resourceSummary(instances, @"memory"),
-            @"priority": resourceSummary(instances, @"priority")};
-    }
+    aggregate[@"checkBatch"] = @(resourceCheckBatch);
+    aggregate[@"summaries"] = @{@"memory": resourceSummary(instances, @"memory"),
+        @"priority": resourceSummary(instances, @"priority")};
+    [resourceBatchTouched addObject:key];
+    // An unchanged result keeps the row already published: its own batch, times
+    // and summaries stay mutually consistent, and status.plist is not rewritten.
+    NSDictionary *existing = resourceRows[key];
+    if (existing && !existing[@"historicalOnly"] &&
+        [resourceStable(existing) isEqual:resourceStable(aggregate)]) return;
     resourceRows[key] = aggregate;
 }
 static void resourceForgetRetries(NSString *instance) {
@@ -338,6 +381,14 @@ static void resourceForgetRetries(NSString *instance) {
 }
 static NSString *resourceAttemptKey(NSString *instance, NSString *side, VDTOpKind kind) {
     return [NSString stringWithFormat:@"%@:%@:%d", instance, side, (int)kind];
+}
+// Inverse of resourceAttemptKey: side and kind never contain ':', the
+// instance (pid:seconds:micros:path) may.
+static NSString *resourceDueInstance(NSString *key) {
+    NSRange kind = [key rangeOfString:@":" options:NSBackwardsSearch];
+    if (kind.location == NSNotFound) return nil;
+    NSRange side = [key rangeOfString:@":" options:NSBackwardsSearch range:NSMakeRange(0, kind.location)];
+    return side.location == NSNotFound ? nil : [key substringToIndex:side.location];
 }
 static void resourceSuspendUnobservedDue(NSString *instance, VDTResourceRestoreSelection selection) {
     // Keep durable recovery and attempt budgets. Do not leave an obsolete APPLY
@@ -623,20 +674,26 @@ static VDTResourceCurrentIntent resourceCurrentIntent(NSDictionary *target, NSSt
     return plan.status == VDTPolicyPlanReady ? VDTResourceIntentKeep : VDTResourceIntentUnknown;
 }
 void vdt_resource_begin_check(NSArray<NSDictionary *> *targets, BOOL enumerationComplete, int scanError) {
-    // Display-only generation. It is never used as journal/restoration authority.
-    resourcePreviousRows = [resourceRows copy];
-    resourceRows = [NSMutableDictionary dictionary];
-    resourceRowsByInstance = [NSMutableDictionary dictionary];
-    resourceCheckBatch = resourceCheckBatch == UINT32_MAX ? 1 : resourceCheckBatch + 1;
+    // Display-only generation for a FULL snapshot; never journal/restoration
+    // authority. Retries and single-process passes do not call this: they open
+    // a partial batch implicitly (resourceRow) and leave other rows alone.
+    if (!resourceRows) resourceRows = [NSMutableDictionary dictionary];
+    resourceAdvanceBatch(); resourceBatchOpen = YES; resourceBatchFull = YES;
+    resourceBatchTouched = [NSMutableSet set]; resourceLatestFullBatch = resourceCheckBatch;
     resourceEnumerationComplete = enumerationComplete;
     resourceScanError = scanError;
     resourceLastCheckAttempt = resourceReceiptTime();
     if (![targets isKindOfClass:NSArray.class]) { resourceEnumerationComplete = NO; resourceScanError = EINVAL; }
+    // Only a complete process list proves an unseen instance is not part of
+    // this check; an incomplete one keeps the instances recorded earlier.
+    if (resourceEnumerationComplete || !resourceRowsByInstance) resourceRowsByInstance = [NSMutableDictionary dictionary];
 }
 void vdt_resource_reload(NSDictionary *prefs) {
     if (!resourceRows) resourceRows = [NSMutableDictionary dictionary]; else [resourceRows removeAllObjects];
     resourceRowsByInstance = [NSMutableDictionary dictionary];
-    resourcePreviousRows = nil; resourceCheckBatch = 0; resourceLastCheckAttempt = nil;
+    resourceBatchOpen = NO; resourceBatchFull = NO; resourceBatchTouched = nil; resourceLatestFullBatch = 0;
+    resourceRetrySweep = nil; resourceLastPublishedStable = nil;
+    resourceCheckBatch = 0; resourceLastCheckAttempt = nil;
     resourceEnumerationComplete = NO; resourceScanError = 0;
     resourceCurrentPrefs = [prefs isKindOfClass:NSDictionary.class] ? [prefs copy] : nil;
     id globalEnabled = resourceCurrentPrefs[@"enabled"];
@@ -771,6 +828,15 @@ void vdt_resource_reconcile(NSArray<NSDictionary *> *targets) {
         resourceApply(retiredTarget, selection.memory ? &memory : NULL,
             selection.priority ? &priority : NULL, NO);
     }
+    // A deadline whose instance has neither a journal record nor a target in
+    // this observed set can never be served: typically a first read that failed
+    // before any record existed, after which the process left the snapshot.
+    // It used to pin vdt_resource_next_retry_delay() at its 0.05 s floor.
+    for (NSString *key in [resourceDue.allKeys copy]) {
+        NSString *instance = resourceDueInstance(key);
+        if (!instance || resourceRecords[instance] || [observed containsObject:instance]) continue;
+        [resourceDue removeObjectForKey:key]; [resourceAttempts removeObjectForKey:key];
+    }
 }
 BOOL vdt_resource_restore_all(void) {
     if (!resourcePaused || !resourceRestoreNonce) return NO;
@@ -803,25 +869,62 @@ BOOL vdt_resource_manages_pid(pid_t pid) {
     return NO;
 }
 NSTimeInterval vdt_resource_next_retry_delay(void) {
+    // Keys that were already due when the latest retry pass started and still
+    // carry that same deadline were not served by any operation (the plan no
+    // longer produces that op, the target is not resolvable, ...). They kept
+    // the minimum in the past, i.e. a pass every 0.05 s. Back them off.
+    for (NSString *key in resourceRetrySweep) {
+        NSNumber *deadline = resourceDue[key];
+        if (!deadline || deadline.doubleValue > resourceRetrySweepAt) continue;
+        resourceAttempts[key] = @(resourceNextAttemptCount([resourceAttempts[key] unsignedIntegerValue]));
+        resourceRetry(key, 0);
+    }
+    resourceRetrySweep = nil;
     double minimum = INFINITY;
     for (NSNumber *deadline in resourceDue.allValues) minimum = MIN(minimum, deadline.doubleValue);
-    return isfinite(minimum) ? MAX(0.05, minimum - resourceNow()) : -1;
+    return isfinite(minimum) ? MAX(0.25, minimum - resourceNow()) : -1;
+}
+// Retry pass entry: records which due keys have expired and returns only the
+// targets owning one. Other targets are not re-applied on a retry; the 30 s
+// drift check and state/launch events cover them.
+NSArray<NSDictionary *> *vdt_resource_due_targets(NSArray<NSDictionary *> *targets) {
+    double now = resourceNow();
+    NSMutableSet *expired = [NSMutableSet set], *instances = [NSMutableSet set];
+    for (NSString *key in resourceDue) {
+        if ([resourceDue[key] doubleValue] > now) continue;
+        [expired addObject:key];
+        NSString *instance = resourceDueInstance(key);
+        if (instance) [instances addObject:instance];
+    }
+    resourceRetrySweep = expired; resourceRetrySweepAt = now;
+    NSMutableArray *due = [NSMutableArray array];
+    for (NSDictionary *target in targets) {
+        NSDictionary *bound = resourceBound(target);
+        if (bound && [instances containsObject:resourceInstance(bound)]) [due addObject:target];
+    }
+    return due;
 }
 void vdt_resource_publish(void) {
     if (!resourceBoot || !resourceConfiguration) return;
-    // Keep the last actual readback available in details when a later scan
-    // cannot identify this target. It must not borrow the new check's time/counts.
-    for (NSString *key in resourcePreviousRows) {
-        if (resourceRows[key]) continue;
-        NSMutableDictionary *historical = [resourcePreviousRows[key] mutableCopy];
-        historical[@"historicalOnly"] = @YES; [historical removeObjectForKey:@"summaries"];
-        resourceRows[key] = historical;
+    // Only a full snapshot over a complete process list proves that a row it
+    // did not touch was not identified this time. Partial passes (retries,
+    // state changes, drift) and incomplete scans leave other rows untouched.
+    // The historical row keeps its last actual readback, never this check's counts.
+    if (resourceBatchOpen && resourceBatchFull && resourceEnumerationComplete) {
+        for (NSString *key in [resourceRows.allKeys copy]) {
+            if ([resourceBatchTouched containsObject:key] || resourceRows[key][@"historicalOnly"]) continue;
+            NSMutableDictionary *historical = [resourceRows[key] mutableCopy];
+            historical[@"historicalOnly"] = @YES; [historical removeObjectForKey:@"summaries"];
+            resourceRows[key] = historical;
+        }
     }
+    resourceBatchOpen = NO; resourceBatchTouched = nil;
     NSMutableDictionary *receipt = [VDTNiceReceiptWithBootSession(@{@"version": @1, @"boot": resourceBoot, @"configuration": resourceConfiguration,
         @"recordCount": @(resourceRecords.count), @"storeError": @(resourceStoreError ?: resourceControlError), @"paused": @(resourcePaused),
         @"configurationValid": @(resourceGlobalConfigurationValid),
         @"restoreNonce": resourceRestoreNonce ?: @"", @"rows": resourceRows ?: @{}}) mutableCopy];
-    if (resourceLastCheckAttempt) receipt[@"latestCheck"] = @{@"version": @1, @"batch": @(resourceCheckBatch),
+    // latestCheck describes the latest FULL scan attempt only.
+    if (resourceLastCheckAttempt) receipt[@"latestCheck"] = @{@"version": @1, @"batch": @(resourceLatestFullBatch),
         @"enumerationComplete": @(resourceEnumerationComplete), @"error": @(resourceScanError),
         @"attemptedAt": resourceLastCheckAttempt};
     NSData *data = [NSPropertyListSerialization dataWithPropertyList:receipt format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
@@ -837,9 +940,13 @@ void vdt_resource_publish(void) {
             format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
     }
     if (!data || data.length > VDT_NICE_STORE_LIMIT) return;
+    // Same result as the last successful publish (ignoring batch numbers and
+    // timestamps): no rewrite, no notification.
+    NSDictionary *stable = resourceStable(receipt);
+    if (resourceLastPublishedStable && [stable isEqual:resourceLastPublishedStable]) return;
     VDTNiceStore store;
     if (VDTNiceStoreOpen(VDTResourceStateDirectory().fileSystemRepresentation, 1, &store)) return;
     int error = VDTNiceStoreWrite(&store, VDT_NICE_STATUS, data.bytes, data.length);
     VDTNiceStoreClose(&store);
-    if (!error) notify_post(VDT_RESOURCE_STATUS_NN);
+    if (!error) { resourceLastPublishedStable = stable; notify_post(VDT_RESOURCE_STATUS_NN); }
 }

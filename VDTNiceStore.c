@@ -52,6 +52,38 @@ void VDTNiceStoreClose(VDTNiceStore *store) {
     free(store->parentPath); free(store->leaf);
     *store = (VDTNiceStore){.parentFD = -1, .directoryFD = -1};
 }
+// Root writers create a missing store parent on demand. The direct parent
+// (.../com.doimty.vedette/state) becomes root:wheel 0755, which the check in
+// VDTNiceStoreOpen requires; an intermediate directory (.../com.doimty.vedette)
+// takes the owner of its own container (mobile under /var/mobile), so mobile
+// caches next to it keep working. Only a directory this call just created as
+// root (st_uid 0) is re-owned; an existing one is never touched and is
+// validated as before. At most two levels are created.
+static int makeStoreDirectory(const char *path, int direct, int depth) {
+    if (depth > 1 || geteuid() != 0) return ENOENT;
+    char *copy = strdup(path);
+    if (!copy) return ENOMEM;
+    char *slash = strrchr(copy, '/');
+    if (!slash || slash == copy || !slash[1]) { free(copy); return ENOENT; }
+    *slash = 0;
+    int error = 0, fd = -1;
+    int container = open(copy, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (container < 0 && errno == ENOENT) {
+        error = makeStoreDirectory(copy, 0, depth + 1);
+        if (!error) container = open(copy, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    }
+    if (container < 0) { if (!error) error = errno; free(copy); return error; }
+    struct stat outer, made;
+    if (fstat(container, &outer)) error = errno;
+    else if (mkdirat(container, slash + 1, 0700)) error = errno == EEXIST ? 0 : errno;
+    else if ((fd = openat(container, slash + 1, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)) < 0) error = errno;
+    else if (fstat(fd, &made)) error = errno;
+    else if (made.st_uid != 0) error = EPERM; // swapped between mkdir and open
+    else if (fchown(fd, direct ? 0 : outer.st_uid, direct ? 0 : outer.st_gid) || fchmod(fd, 0755)) error = errno;
+    if (fd >= 0) close(fd);
+    close(container); free(copy);
+    return error;
+}
 int VDTNiceStoreOpen(const char *path, int create, VDTNiceStore *store) {
     if (!store) return EINVAL;
     *store = (VDTNiceStore){.parentFD = -1, .directoryFD = -1};
@@ -68,6 +100,11 @@ int VDTNiceStoreOpen(const char *path, int create, VDTNiceStore *store) {
     if (!store->leaf) { VDTNiceStoreClose(store); return ENOMEM; }
     int error = 0;
     store->parentFD = open(copy, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (store->parentFD < 0 && errno == ENOENT && create) {
+        error = makeStoreDirectory(copy, 1, 0);
+        if (error) goto fail;
+        store->parentFD = open(copy, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    }
     if (store->parentFD < 0) { error = errno; goto fail; }
     struct stat parent;
     if (fstat(store->parentFD, &parent)) { error = errno; goto fail; }

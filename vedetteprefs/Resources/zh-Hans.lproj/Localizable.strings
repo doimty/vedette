@@ -409,3 +409,12 @@
 "%ld · not a real band" = "%ld · 非真实档位";
 "Reclaimed sooner" = "更早回收";
 "Reclaimed later" = "更晚回收";
+
+"%@ · %@" = "%@ · %@";
+"Nice %@" = "Nice %@";
+"RAM · %@" = "RAM · %@";
+"RAM · %@/%@ MiB" = "RAM · %@/%@ MiB";
+"Jetsam · %@" = "Jetsam · %@";
+"Jetsam · %@ %@" = "Jetsam · %@ %@";
+"Unlimited" = "无限";
+"System default" = "系统默认";

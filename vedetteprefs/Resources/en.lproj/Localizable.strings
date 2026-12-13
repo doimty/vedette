@@ -409,3 +409,12 @@
 "%ld · not a real band" = "%ld · not a real band";
 "Reclaimed sooner" = "Reclaimed sooner";
 "Reclaimed later" = "Reclaimed later";
+
+"%@ · %@" = "%@ · %@";
+"Nice %@" = "Nice %@";
+"RAM · %@" = "RAM · %@";
+"RAM · %@/%@ MiB" = "RAM · %@/%@ MiB";
+"Jetsam · %@" = "Jetsam · %@";
+"Jetsam · %@ %@" = "Jetsam · %@ %@";
+"Unlimited" = "Unlimited";
+"System default" = "System default";

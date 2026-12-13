@@ -326,7 +326,7 @@ static void schedule_nice_retry_sync(void){
     if (nice_retry_scheduled || delay < 0) return;
     nice_retry_scheduled = YES;
     NSUInteger generation = nice_retry_generation;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(MAX(0.05, delay) * NSEC_PER_SEC)),
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(MAX(0.25, delay) * NSEC_PER_SEC)),
                    vedette_serial_queue(), ^{
         if (generation != nice_retry_generation) return;
         nice_retry_scheduled = NO;
@@ -358,23 +358,28 @@ static void schedule_resource_retry_sync(void){
     if (resource_retry_scheduled || delay < 0) return;
     resource_retry_scheduled = YES;
     NSUInteger generation = resource_retry_generation;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(MAX(0.05, delay) * NSEC_PER_SEC)),
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(MAX(0.25, delay) * NSEC_PER_SEC)),
                    vedette_serial_queue(), ^{
         if (generation != resource_retry_generation) return;
         resource_retry_scheduled = NO;
-        vdt_resource_begin_check(resource_retry_targets ?: @[], NO, 0);
+        // A retry is a partial pass: no full batch, no latestCheck change, and
+        // only targets that own an expired deadline are applied again.
+        NSArray<NSDictionary *> *due = vdt_resource_due_targets(resource_retry_targets ?: @[]);
         vdt_resource_reconcile(resource_retry_targets ?: @[]);
-        for (NSDictionary *target in resource_retry_targets) vdt_apply_resource_target(target);
+        for (NSDictionary *target in due) vdt_apply_resource_target(target);
         vdt_resource_publish();
         schedule_resource_retry_sync();
     });
 }
 static void apply_resource_targets_sync(NSArray<NSDictionary *> *targets, BOOL fullSnapshot, BOOL enumerationComplete, int scanError){
-    if (fullSnapshot || targets.count || scanError) vdt_resource_begin_check(targets, enumerationComplete, scanError);
-    if (fullSnapshot) {
+    // Only a full snapshot opens a full batch. A single-process pass (launch,
+    // RunningBoard state) updates just its own rows in an implicit partial batch.
+    if (fullSnapshot) vdt_resource_begin_check(targets, enumerationComplete, scanError);
+    if (fullSnapshot && enumerationComplete) {
         resource_retry_targets = [targets copy];
-        vdt_resource_reconcile(targets);
     } else {
+        // An incomplete scan does not prove earlier targets are gone: merge it
+        // like a partial pass instead of emptying the retry set.
         NSMutableDictionary *byInstance = [NSMutableDictionary dictionary];
         for (NSDictionary *target in resource_retry_targets) {
             NSString *key = target_instance_key(target); if (key) byInstance[key] = target;
@@ -384,6 +389,7 @@ static void apply_resource_targets_sync(NSArray<NSDictionary *> *targets, BOOL f
         }
         resource_retry_targets = byInstance.allValues;
     }
+    if (fullSnapshot) vdt_resource_reconcile(targets);
     for (NSDictionary *target in targets) vdt_apply_resource_target(target);
     vdt_resource_publish();
     schedule_resource_retry_sync();

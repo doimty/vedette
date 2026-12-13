@@ -180,6 +180,7 @@ static NSString *outcomeCode(VDTNiceOutcome outcome) {
     BOOL loaded;
     BOOL receiptDirty;
     BOOL verifying;
+    NSTimeInterval lastReconcileAt;
 }
 - (void)reload:(NSDictionary *)prefs;
 - (void)reconcile;
@@ -380,7 +381,13 @@ static int writeStatusReceipt(VDTNiceStore *store, NSDictionary *receipt) {
         NSString *key = [instanceKey(target) stringByAppendingString:enabled ? @":apply" : @":restore"];
         NSDictionary *state = attemptStates[key];
         if (![state[@"pending"] boolValue]) continue;
-        NSTimeInterval candidate = MAX(0, [state[@"due"] doubleValue] - now);
+        NSTimeInterval due = [state[@"due"] doubleValue];
+        // Still pending at a deadline the latest reconcile had already passed:
+        // that reconcile could not serve it (attempt not allowed, the target no
+        // longer binds, protected/own-PID early return, ...). Its delay used to
+        // stay 0 and re-run the retry block every 0.05 s; use a 30 s slow lane.
+        if (lastReconcileAt > 0 && due <= lastReconcileAt) due = lastReconcileAt + 30.0;
+        NSTimeInterval candidate = MAX(0, due - now);
         if (delay < 0 || candidate < delay) delay = candidate;
     }
     return delay;
@@ -432,10 +439,12 @@ static int writeStatusReceipt(VDTNiceStore *store, NSDictionary *receipt) {
     }
     if (drifts) outcome[@"driftCount"] = @(drifts);
     outcomes[key] = outcome;
-    // A periodic verification that found everything unchanged is not a new
-    // display result: no receipt rewrite and no UI notification per tick.
-    BOOL unchanged = verifying && previous && !result.drift &&
+    // Any attempt (periodic verification or retry) that found everything
+    // unchanged is not a new display result: no receipt rewrite and no UI
+    // notification. reload() and restore requests still mark the receipt dirty.
+    BOOL unchanged = previous && !result.drift &&
         [previous[@"state"] isEqual:outcome[@"state"]] &&
+        [previous[@"error"] isEqual:outcome[@"error"]] &&
         [(previous[@"observed"] ?: NSNull.null) isEqual:(outcome[@"observed"] ?: NSNull.null)] &&
         [(previous[@"original"] ?: NSNull.null) isEqual:(outcome[@"original"] ?: NSNull.null)] &&
         [previous[@"retryPending"] isEqual:outcome[@"retryPending"]];
@@ -456,6 +465,7 @@ static int writeStatusReceipt(VDTNiceStore *store, NSDictionary *receipt) {
     }
 }
 - (void)reconcile {
+    lastReconcileAt = [self retryClock];
     [self load]; [self checkRestoreRequest];
     if (loadError || store.directoryFD < 0) return;
     for (NSString *key in [records.allKeys copy]) {

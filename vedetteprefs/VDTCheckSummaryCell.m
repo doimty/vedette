@@ -32,6 +32,61 @@ static NSString *VDTSummaryFieldValue(NSDictionary *model, NSString *identifier)
     return nil;
 }
 
+// xnu JETSAM_PRIORITY_* numbers mapped to the existing band strings.
+static NSString *VDTSummaryBandKey(long long band) {
+    switch (band) {
+        case 0: return @"Idle band";
+        case 3: return @"Background band";
+        case 4: return @"Mail band";
+        case 5: return @"Phone band";
+        case 8: return @"UI support band";
+        case 9: return @"Foreground support band";
+        case 10: return @"Foreground band";
+        case 12: return @"Audio and accessory band";
+        case 13: return @"Conductor band";
+        case 15: return @"Apple driver band";
+        case 16: return @"Home band";
+        case 17: return @"Executive band";
+        case 18: return @"Important band";
+        case 19: return @"Critical band";
+        case 21: return @"Maximum band";
+        default: return nil;
+    }
+}
+
+// Home-page chip: the saved value itself ("Nice -5", "RAM · 512/256 MiB",
+// "Jetsam · Foreground 10"). The dot colour still carries the confirmation tone.
+static NSString *VDTSummaryChipText(NSDictionary *model, Class owner) {
+    NSString *compact = [model[@"compactState"] isKindOfClass:NSString.class] && [model[@"compactState"] length]
+        ? model[@"compactState"] : VDTLoc(owner, @"Not recorded");
+    NSString *kind = [model[@"chipKind"] isKindOfClass:NSString.class] ? model[@"chipKind"] : nil;
+    if (!kind) return compact; // model without chip fields: keep the old text
+    NSString *prefix = [kind isEqual:@"nice"] ? @"Nice" : [kind isEqual:@"memory"] ? @"RAM" : @"Jetsam";
+    NSString *chipState = model[@"chipState"]; id value = model[@"chipValue"];
+    if ([chipState isEqual:@"off"])
+        return [NSString stringWithFormat:VDTLoc(owner, @"%@ · %@"), prefix, VDTLoc(owner, @"Not enabled")];
+    if ([chipState isEqual:@"value"]) {
+        if ([kind isEqual:@"nice"] && [value isKindOfClass:NSNumber.class])
+            return [NSString stringWithFormat:VDTLoc(owner, @"Nice %@"), value];
+        if ([kind isEqual:@"memory"] && [value isKindOfClass:NSArray.class] && [value count] == 2) {
+            long long active = [value[0] longLongValue], inactive = [value[1] longLongValue];
+            if (active == -1 && inactive == -1)
+                return [NSString stringWithFormat:VDTLoc(owner, @"RAM · %@"), VDTLoc(owner, @"Unlimited")];
+            if (active == 0 && inactive == 0)
+                return [NSString stringWithFormat:VDTLoc(owner, @"RAM · %@"), VDTLoc(owner, @"System default")];
+            return [NSString stringWithFormat:VDTLoc(owner, @"RAM · %@/%@ MiB"), value[0], value[1]];
+        }
+        if ([kind isEqual:@"priority"] && [value isKindOfClass:NSNumber.class]) {
+            if ([value longLongValue] == -1)
+                return [NSString stringWithFormat:VDTLoc(owner, @"Jetsam · %@"), VDTLoc(owner, @"System default")];
+            NSString *band = VDTSummaryBandKey([value longLongValue]);
+            return band ? [NSString stringWithFormat:VDTLoc(owner, @"Jetsam · %@ %@"), VDTLoc(owner, band), value]
+                : [NSString stringWithFormat:VDTLoc(owner, @"Jetsam · %@"), value];
+        }
+    }
+    return [NSString stringWithFormat:VDTLoc(owner, @"%@ · %@"), prefix, compact];
+}
+
 @interface VDTCheckSummaryBox : UIView
 @property (nonatomic, strong) UILabel *title;
 @property (nonatomic, strong) UILabel *value;
@@ -172,8 +227,8 @@ static NSString *VDTSummaryFieldValue(NSDictionary *model, NSString *identifier)
     BOOL busy = [model[@"compactBusy"] boolValue];
     self.tile.image = VDTTile(symbol.length ? symbol : @"checkmark.seal", tone == VDTToneNeutral ? VDTToneAccent : tone, 40);
     self.name.text = [model[@"title"] isKindOfClass:NSString.class] ? model[@"title"] : VDTLoc(self.class, @"Check details");
-    NSString *state = [model[@"compactState"] isKindOfClass:NSString.class] ? model[@"compactState"] : nil;
-    [self.chip setText:state.length ? state : VDTLoc(self.class, @"Not recorded") tone:tone dot:YES busy:busy];
+    // Value first; compactTone still decides the dot colour (confirmed or not).
+    [self.chip setText:VDTSummaryChipText(model, self.class) tone:tone dot:YES busy:busy];
     NSString *notRecorded = VDTLoc(self.class, @"Not recorded");
     self.targetBox.title.text = VDTLoc(self.class, @"Saved target");
     self.targetBox.value.text = VDTSummaryFieldValue(model, @"target") ?: notRecorded;

@@ -13,7 +13,8 @@ static BOOL resourceBoolean(id value, BOOL fallback) {
     return value ? ([value isKindOfClass:NSNumber.class] &&
         CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID() && [value boolValue]) : fallback;
 }
-NSString *VDTResourceStateDirectory(void) { return jbroot(@"/var/tmp/com.doimty.vedette.resource"); }
+// Sibling of the nice store under the same root-owned state/ directory.
+NSString *VDTResourceStateDirectory(void) { return @"/var/mobile/Library/Caches/com.doimty.vedette/state/resource"; }
 // The per-rule switches are the only opt-in. The former resource-write toggle
 // is gone: memory/reclaim rules apply whenever they are enabled and Vedette is
 // on, while a stale @"resourceWriteEnabled" key in saved preferences is

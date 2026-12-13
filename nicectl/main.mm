@@ -87,7 +87,9 @@ static int resourceControl(BOOL removal) {
     NSString *boot = VDTNiceBootToken(), *nonce = NSUUID.UUID.UUIDString;
     if (!boot) return ENOTSUP;
     VDTNiceStore store;
-    int error = VDTNiceStoreOpen([jbroot(@"/var/tmp/com.doimty.vedette.resource") fileSystemRepresentation], removal, &store);
+    // Same fixed path as VDTResourceStateDirectory(); literal because it is not
+    // verified that this tool links VDTResourceShared.mm.
+    int error = VDTNiceStoreOpen("/var/mobile/Library/Caches/com.doimty.vedette/state/resource", removal, &store);
     if (error == ENOENT && !removal) return 0;
     if (error) return error;
     if (!removal) {
