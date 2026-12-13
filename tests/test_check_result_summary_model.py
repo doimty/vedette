@@ -15,7 +15,7 @@ from test_resource_preferences_native import function_source
 
 ROOT = Path(__file__).resolve().parents[1]
 PREFS = ROOT / 'vedetteprefs'
-FOOTER = 'Tap a result for details. These are the latest recorded checks, not live monitoring.'
+FOOTER = 'Tap a result for details.'
 COUNT_KEYS = ('total', 'applied', 'restored', 'failed', 'pending', 'unknown', 'disabled')
 COUNT_IDS = ('summaryTotal', 'summaryConfirmed', 'summaryApplied', 'summaryRestored',
              'summaryFailed', 'summaryPending', 'summaryUnknown', 'summaryDisabled')
@@ -45,7 +45,7 @@ def model_contracts(source):
                      'VDTCheckInteger(summary[@"version"])', 'version.longLongValue != 1',
                      'VDTCheckInteger(summary[@"batch"])', 'batch.longLongValue <= 0',
                      'VDTCheckInteger(receipt[@"checkBatch"])', 'rowBatch.longLongValue <= 0',
-                     '![batch isEqual:rowBatch]', '![batch isEqual:latest[@"batch"]]',
+                     '![batch isEqual:rowBatch]', '|| !latest ||', '([batch isEqual:latest[@"batch"]] &&',
                      '![VDTCheckString(summary[@"scope"]) isEqual:@"identified-targets"]',
                      'VDTCheckBoolean(summary[@"enumerationComplete"])',
                      '![summary[@"enumerationComplete"] isEqual:latest[@"enumerationComplete"]]',
@@ -106,6 +106,9 @@ def reader_contracts(source):
                      'VDTResourceMatchingStatus(identifier, type, prefs)',
                      'resourceRule(@"memoryRules", identifier, type, host, prefs)',
                      'resourceRule(@"jetsamRules", identifier, type, host, prefs)',
+                     'context[@"niceRequestStamp"]', '[niceReceipt[@"receiptStamp"] doubleValue] > before.doubleValue',
+                     '[niceRule[@"valid"] boolValue]', '[niceRule[@"enabled"] boolValue]', '[niceRule[@"present"] boolValue]',
+                     'if (!answered && (nicePending || timedOut))', 'pending[@"localNoResponse"] = @YES;',
                      '[niceReceipt mutableCopy]', 'pending[@"localPending"] = @YES;',
                      'niceReceipt = [pending copy];'):
         assert required in read, 'snapshot/pending receipt preserved: ' + required
@@ -159,7 +162,7 @@ def localization_contracts(source):
                           'Selected instance confirmed': '已确认（仅此记录）',
                           'Not applied': '未应用', 'Checking…': '正在检查…',
                           'No restoration needed': '无需恢复', 'Yes': '是', 'No': '否',
-                          'Edit settings': '返回修改设置'}.items():
+                          'Settings not loaded': '设置尚未加载', 'No response': '无响应'}.items():
         assert zh[key] == expected, 'user-facing Chinese status: ' + key
 
 
@@ -206,8 +209,11 @@ class CheckResultSummarySourceContracts(unittest.TestCase):
     def test_stale_row_batch_is_rejected(self):
         self.reject(self.model, ' || ![batch isEqual:rowBatch]', '')
 
-    def test_stale_latest_batch_is_rejected(self):
-        self.reject(self.model, ' || ![batch isEqual:latest[@"batch"]]', '')
+    def test_missing_latest_gate_is_rejected(self):
+        self.reject(self.model, '|| !latest ||', '||')
+
+    def test_forcing_same_latest_batch_is_rejected(self):
+        self.reject(self.model, '([batch isEqual:latest[@"batch"]] &&', '(![batch isEqual:latest[@"batch"]] ||')
 
     def test_numeric_enumeration_is_rejected(self):
         self.reject(self.model, '!VDTCheckBoolean(summary[@"enumerationComplete"])', '!summary[@"enumerationComplete"]')
@@ -244,6 +250,12 @@ class CheckResultSummarySourceContracts(unittest.TestCase):
 
     def test_pending_dropping_receipt_is_rejected(self):
         self.reject(self.reader, '[niceReceipt mutableCopy]', '[NSMutableDictionary dictionary]', reader_contracts)
+
+    def test_old_receipt_acknowledging_retry_is_rejected(self):
+        self.reject(self.reader, '> before.doubleValue', '>= before.doubleValue', reader_contracts)
+
+    def test_disabled_timeout_is_rejected(self):
+        self.reject(self.reader, '[niceRule[@"enabled"] boolValue]', 'YES', reader_contracts)
 
     def test_logical_expression_integer_boxing_is_rejected(self):
         self.reject(self.reader,

@@ -239,14 +239,15 @@ static VDTCheckSummary VDTCheckResourceSummary(NSDictionary *receipt, NSString *
     NSDictionary *summary = VDTCheckDictionary(summaries[side]);
     NSNumber *version = VDTCheckInteger(summary[@"version"]), *batch = VDTCheckInteger(summary[@"batch"]);
     NSNumber *rowBatch = VDTCheckInteger(receipt[@"checkBatch"]);
-    // The row's own batch is the authority. A later partial pass (retry,
-    // single-process check) that did not touch this rule advances other rows'
-    // batches without making this row's evidence stale; the latest full-scan
-    // attempt is shown separately and is not a gate.
+    // A partial pass and the latest full scan may cover different batches.
+    // Only observations from the same batch share enumeration coverage.
+    NSDictionary *latest = VDTCheckLatestCheck(receipt);
     if (!summary || !version || version.longLongValue != 1 || !batch || batch.longLongValue <= 0 ||
         !rowBatch || rowBatch.longLongValue <= 0 || ![batch isEqual:rowBatch] ||
         ![VDTCheckString(summary[@"scope"]) isEqual:@"identified-targets"] ||
-        !VDTCheckBoolean(summary[@"enumerationComplete"])) return result;
+        !VDTCheckBoolean(summary[@"enumerationComplete"]) || !latest ||
+        ([batch isEqual:latest[@"batch"]] &&
+         ![summary[@"enumerationComplete"] isEqual:latest[@"enumerationComplete"]])) return result;
     // No numeric/string/Boolean coercion or inferred missing zeros. Every count
     // belongs to this one batch and must fit the portable helper's bounded sum.
     for (NSString *key in @[@"total", @"applied", @"restored", @"failed", @"pending", @"unknown", @"disabled"]) {
@@ -440,7 +441,7 @@ static NSDictionary *VDTCheckRow(NSString *title, NSDictionary *rule, NSDictiona
     if (!nice && multiple && !resourceSummary.present) scope = [scope stringByAppendingFormat:@"\n%@", VDTCheckText(localize,
         @"Other instance results were not retained in this receipt; this is not an all-instance success claim.")];
     NSString *coverage = VDTCheckText(localize, @"Coverage not recorded");
-    if (historical || (resourceSummary.present && !resourceSummary.valid) || unavailable || invalid)
+    if (noResponse || historical || (resourceSummary.present && !resourceSummary.valid) || unavailable || invalid)
         coverage = VDTCheckText(localize, @"Current coverage not confirmed");
     else if (resourceSummary.valid) {
         VDTResourceSummaryCounts counts = resourceSummary.counts;
@@ -574,6 +575,13 @@ static NSDictionary *VDTCheckRow(NSString *title, NSDictionary *rule, NSDictiona
         @"coreFields": core, @"diagnosticFields": diagnostics,
         @"chipKind": nice ? @"nice" : memory ? @"memory" : @"priority", @"chipState": chipState} mutableCopy];
     if (chipValue) model[@"chipValue"] = chipValue;
+    if (localPending) model[@"compactBusy"] = @YES;
+    if (localPending || [compactState isEqual:@"Pending"]) model[@"compactPending"] = @YES;
+    if (!nice && !memory) {
+        // The chip describes the saved raw band, including its original scale.
+        NSNumber *major = VDTCheckInteger(rule[@"sourceDarwinMajor"]);
+        if (major && major.longLongValue > 0 && major.longLongValue <= INT32_MAX) model[@"sourceDarwinMajor"] = major;
+    }
     return model;
 }
 NSArray<NSDictionary *> *VDTCheckResultModels(NSDictionary *niceRule, NSDictionary *niceReceipt,

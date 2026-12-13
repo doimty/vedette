@@ -2,6 +2,6 @@
 #pragma once
 #import "VDTCheckResultModel.h"
 // Immutable UI identity: identifier, numeric type, optional verified host.
-// Reads existing preference/status files only. No notification or kernel request.
+// niceAnswered reports a newer matching load from the same read used for display.
 NSArray<NSDictionary *> *VDTReadCheckResultModels(NSDictionary *context, BOOL nicePending,
-    VDTCheckLocalizer localize);
+    BOOL *niceAnswered, VDTCheckLocalizer localize);

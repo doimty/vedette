@@ -3,13 +3,14 @@
 from pathlib import Path
 import os, re, shlex, subprocess, tempfile, unittest
 from formal_delta import formal_baseline, without_formal_rules
+from receipt_delta import before_receipts
 ROOT=Path(__file__).resolve().parents[1]
 class Writeback(unittest.TestCase):
  def test_frozen_cpu_nice_and_lists(self):
   names=['VDTNiceRuntime.mm','VDTNicePolicy.c','VDTNiceStore.c','VDTPolicyTransition.c','VDTProcessIdentity.c',
    'vedetteprefs/VDTExtensionListController.m','vedetteprefs/ChoicyPreferences/CHPDaemonListController.m']
   for name in names:
-   actual=(ROOT/name).read_bytes()
+   actual=before_receipts(name,(ROOT/name).read_bytes(),strict=True)
    if name=='VDTNiceRuntime.mm':
     # E1/cache changes are reviewed literal regions, not an exemption from
     # freezing nice. Reject any byte not covered by that exact inverse patch.
@@ -35,7 +36,8 @@ class Writeback(unittest.TestCase):
   self.assertNotIn('darwinMajor != 21',t)
   self.assertIn('VDTJetsamMaxBand(resourceDarwin, &maximum)',t)
   self.assertIn('@"darwinMajor": @(resourceDarwin)',t)
-  self.assertIn('[savedMajor intValue] != resourceDarwin',t)
+  self.assertIn('[major intValue] != resourceDarwin',t)
+  self.assertIn('if (!resourceRecordsValid(journal))',t)
   self.assertIn('resourceRecords.count >= 2048',t)
   self.assertIn('resourceGone(target)',t)
   self.assertIn('!restore && ![current isEqual:wanted] && [side[@"phase"] isEqual:@"unverified"]',t)

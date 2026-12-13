@@ -2,6 +2,7 @@
 #import "VDTCheckSummaryCell.h"
 #import "VDTChipView.h"
 #import "VDTLocalization.h"
+#import "VDTJetsamBandTitle.h"
 #import <QuartzCore/QuartzCore.h>
 
 PSSpecifier *VDTCheckSummarySpecifier(NSDictionary *model, NSString *symbol) {
@@ -32,33 +33,21 @@ static NSString *VDTSummaryFieldValue(NSDictionary *model, NSString *identifier)
     return nil;
 }
 
-// xnu JETSAM_PRIORITY_* numbers mapped to the existing band strings.
-static NSString *VDTSummaryBandKey(long long band) {
-    switch (band) {
-        case 0: return @"Idle band";
-        case 3: return @"Background band";
-        case 4: return @"Mail band";
-        case 5: return @"Phone band";
-        case 8: return @"UI support band";
-        case 9: return @"Foreground support band";
-        case 10: return @"Foreground band";
-        case 12: return @"Audio and accessory band";
-        case 13: return @"Conductor band";
-        case 15: return @"Apple driver band";
-        case 16: return @"Home band";
-        case 17: return @"Executive band";
-        case 18: return @"Important band";
-        case 19: return @"Critical band";
-        case 21: return @"Maximum band";
-        default: return nil;
-    }
+static NSString *VDTSummaryBandKey(int32_t major, long long band) {
+    int32_t bands[32]; VDTJetsamNamedBand names[32];
+    size_t count = VDTJetsamSelectableBands(major, bands, names, 32);
+    for (size_t i = 0; i < count && i < 32; ++i)
+        if (bands[i] == band) return VDTJetsamBandTitleKey(names[i]);
+    return nil;
 }
 
 // Home-page chip: the saved value itself ("Nice -5", "RAM · 512/256 MiB",
 // "Jetsam · Foreground 10"). The dot colour still carries the confirmation tone.
-static NSString *VDTSummaryChipText(NSDictionary *model, Class owner) {
+NSString *VDTSummaryChipText(NSDictionary *model, Class owner) {
     NSString *compact = [model[@"compactState"] isKindOfClass:NSString.class] && [model[@"compactState"] length]
         ? model[@"compactState"] : VDTLoc(owner, @"Not recorded");
+    if ([model[@"compactBusy"] boolValue] || [model[@"compactPending"] boolValue] ||
+        VDTCheckToneForModel(model) == VDTToneWarning) return compact;
     NSString *kind = [model[@"chipKind"] isKindOfClass:NSString.class] ? model[@"chipKind"] : nil;
     if (!kind) return compact; // model without chip fields: keep the old text
     NSString *prefix = [kind isEqual:@"nice"] ? @"Nice" : [kind isEqual:@"memory"] ? @"RAM" : @"Jetsam";
@@ -73,13 +62,13 @@ static NSString *VDTSummaryChipText(NSDictionary *model, Class owner) {
             if (active == -1 && inactive == -1)
                 return [NSString stringWithFormat:VDTLoc(owner, @"RAM · %@"), VDTLoc(owner, @"Unlimited")];
             if (active == 0 && inactive == 0)
-                return [NSString stringWithFormat:VDTLoc(owner, @"RAM · %@"), VDTLoc(owner, @"System default")];
+                return [NSString stringWithFormat:VDTLoc(owner, @"RAM · %@"), VDTLoc(owner, @"Restore recorded value")];
             return [NSString stringWithFormat:VDTLoc(owner, @"RAM · %@/%@ MiB"), value[0], value[1]];
         }
         if ([kind isEqual:@"priority"] && [value isKindOfClass:NSNumber.class]) {
             if ([value longLongValue] == -1)
                 return [NSString stringWithFormat:VDTLoc(owner, @"Jetsam · %@"), VDTLoc(owner, @"System default")];
-            NSString *band = VDTSummaryBandKey([value longLongValue]);
+            NSString *band = VDTSummaryBandKey([model[@"sourceDarwinMajor"] intValue], [value longLongValue]);
             return band ? [NSString stringWithFormat:VDTLoc(owner, @"Jetsam · %@ %@"), VDTLoc(owner, band), value]
                 : [NSString stringWithFormat:VDTLoc(owner, @"Jetsam · %@"), value];
         }
@@ -183,7 +172,6 @@ static NSString *VDTSummaryChipText(NSDictionary *model, Class owner) {
     self.note.textColor = VDTColorTertiary();
     self.note.adjustsFontForContentSizeCategory = YES;
     self.note.numberOfLines = 0;
-    self.note.text = VDTLoc(self.class, @"Historical receipt, not live monitoring. Refresh only reloads saved results.");
 
     UIStackView *column = [[UIStackView alloc] initWithArrangedSubviews:@[self.heading, self.boxes, self.note]];
     column.axis = UILayoutConstraintAxisVertical;
@@ -227,8 +215,11 @@ static NSString *VDTSummaryChipText(NSDictionary *model, Class owner) {
     BOOL busy = [model[@"compactBusy"] boolValue];
     self.tile.image = VDTTile(symbol.length ? symbol : @"checkmark.seal", tone == VDTToneNeutral ? VDTToneAccent : tone, 40);
     self.name.text = [model[@"title"] isKindOfClass:NSString.class] ? model[@"title"] : VDTLoc(self.class, @"Check details");
-    // Value first; compactTone still decides the dot colour (confirmed or not).
     [self.chip setText:VDTSummaryChipText(model, self.class) tone:tone dot:YES busy:busy];
+    NSString *state = model[@"compactState"];
+    NSString *history = VDTLoc(self.class, @"Historical receipt, not live monitoring. Refresh only reloads saved results.");
+    self.note.text = [state isKindOfClass:NSString.class] && state.length && ![state isEqual:self.chip.text]
+        ? [NSString stringWithFormat:@"%@\n%@", state, history] : history;
     NSString *notRecorded = VDTLoc(self.class, @"Not recorded");
     self.targetBox.title.text = VDTLoc(self.class, @"Saved target");
     self.targetBox.value.text = VDTSummaryFieldValue(model, @"target") ?: notRecorded;

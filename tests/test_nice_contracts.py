@@ -74,7 +74,13 @@ class NiceContracts(unittest.TestCase):
         for forbidden in ('setpriority(', 'getpriority(', '[self save:', 'removeObjectForKey:', 'removeAllObjects'):
             self.assertNotIn(forbidden, publish)
         reader = function_source(source('VDTNiceShared.mm'), 'NSDictionary *VDTNiceMatchingStatusWithHost(')
-        self.assertLess(reader.index('!VDTNiceReceiptBootMatches(receipt)'), reader.index('if (statusError)'))
+        receipt = function_source(source('VDTNiceShared.mm'), 'static NSDictionary *niceReadReceipt(')
+        self.assertIn('!VDTNiceReceiptBootMatches(receipt)', receipt)
+        self.assertLess(reader.index('niceReadReceipt()'), reader.index('if (statusError)'))
+        self.assertLess(reader.index('host = row[@"containingAppIdentifier"]'), reader.index('VDTNiceEffectiveRule('))
+        self.assertIn('!row && [rule[@"enabled"] boolValue]', reader)
+        self.assertIn('[receipt[@"paused"] isEqual:@NO]', reader)
+        self.assertIn('[receipt[@"storeError"] isEqual:@0]', reader)
         self.assertIn('VDTNiceReceiptWithBootSession(', publish)
         self.assertIn('fallback[@"bootSession"] = receipt[@"bootSession"]', status)
         matcher = function_source(source('VDTNiceShared.mm'), 'BOOL VDTNiceReceiptBootMatches(')
@@ -87,6 +93,8 @@ class NiceContracts(unittest.TestCase):
 
     def test_stale_or_unreadable_journal_entries_never_dead_lock(self):
         r=source('VDTNiceRuntime.mm')
+        # Legacy import has its own record validation before the coordinator.
+        r=r[r.index('- (void)load {'):]
         boot=r.index('![raw[@"boot"] isEqual:boot]')
         entries=r.index('boundTarget(entry[@"target"])')
         self.assertLess(boot,entries)

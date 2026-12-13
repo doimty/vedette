@@ -52,13 +52,7 @@ id VDTNicePreferenceValueWithPrefs(NSString *identifier, VDTConfigType type, NSS
         __weak VDTNicePreferences *weakSelf = self;
         int status = notify_register_dispatch(VDT_NICE_RESULTS_NOTIFICATION, &_notifyToken,
             dispatch_get_main_queue(), ^(int token) {
-                VDTNicePreferences *strongSelf = weakSelf;
-                if (!strongSelf) return;
-                [strongSelf setPendingStatusAndReload];
-                __weak VDTNicePreferences *deferredSelf = strongSelf;
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    [deferredSelf refreshMatchingStatus];
-                });
+                [weakSelf refreshMatchingStatus];
             });
         _observerRegistered = (status == NOTIFY_STATUS_OK);
     }
@@ -206,6 +200,7 @@ id VDTNicePreferenceValueWithPrefs(NSString *identifier, VDTConfigType type, NSS
 - (void)removeIndependentNiceRule {
     if (self.configurationType != VDTConfigTypeExtension) return;
     NSError *error = nil;
+    NSTimeInterval stamp = VDTNiceLastReceiptStamp();
     BOOL saved = VDTNiceRemoveIndependentRule(self.identifier, self.configurationType, &error);
     if (!saved) [self presentSaveError:error];
     [self updateInheritancePresentation];
@@ -213,7 +208,7 @@ id VDTNicePreferenceValueWithPrefs(NSString *identifier, VDTConfigType type, NSS
     [_owner reloadSpecifier:_enabledSpecifier animated:NO];
     [_owner reloadSpecifier:_valueSpecifier animated:NO];
     if (saved) {
-        [self setPendingStatusAndReload];
+        [self setPendingStatusAndReloadSince:stamp];
         [_owner vdtReloadIndependentRules];
     }
 }
@@ -273,6 +268,7 @@ id VDTNicePreferenceValueWithPrefs(NSString *identifier, VDTConfigType type, NSS
 
 - (void)saveValue:(id)value key:(NSString *)key specifier:(PSSpecifier *)specifier {
     NSError *error = nil;
+    NSTimeInterval stamp = VDTNiceLastReceiptStamp();
     BOOL saved = VDTNiceSavePreference(self.identifier, self.configurationType, key, value, &error);
     if (!saved) {
         [self presentSaveError:error];
@@ -280,7 +276,7 @@ id VDTNicePreferenceValueWithPrefs(NSString *identifier, VDTConfigType type, NSS
         return;
     }
     // A save is only a request. Do not turn this into an applied-success claim.
-    [self setPendingStatusAndReload];
+    [self setPendingStatusAndReloadSince:stamp];
     [self updateInheritancePresentation];
     [self updateProtectedSwitchAvailability];
     [_owner reloadSpecifier:specifier animated:NO];
@@ -301,19 +297,20 @@ id VDTNicePreferenceValueWithPrefs(NSString *identifier, VDTConfigType type, NSS
 }
 
 - (void)requestRetry {
-    [self setPendingStatusAndReload];
+    NSTimeInterval stamp = VDTNiceLastReceiptStamp();
     notify_post(VDT_NICE_RETRY_NOTIFICATION);
+    [self setPendingStatusAndReloadSince:stamp];
 }
 
-- (void)setPendingStatusAndReload {
-    if (!_buildingSpecifiers) [_owner vdtMarkNiceCheckPending];
+- (void)setPendingStatusAndReloadSince:(NSTimeInterval)stamp {
+    if (!_buildingSpecifiers) [_owner vdtMarkNiceCheckPendingSince:stamp];
 }
 
 - (void)refreshMatchingStatus {
     if (!_owner) return;
     [self updateInheritancePresentation];
     [self updateProtectedSwitchAvailability];
-    if (!_buildingSpecifiers) [_owner vdtNiceCheckDidRefresh];
+    if (!_buildingSpecifiers) [_owner vdtRefreshCheckResults];
 }
 
 @end

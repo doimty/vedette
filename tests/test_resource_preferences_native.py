@@ -147,7 +147,8 @@ def storage_contract(source):
 
 def native_source(source):
     """All behavior under test is copied verbatim from production, not reimplemented."""
-    return ('#import "PreferencesHost.h"\n#import "VDTResourceShared.h"\n' + parser_source(source) +
+    return ('#import "PreferencesHost.h"\n#import "VDTResourceShared.h"\n'
+            '#import "tests/RulePagePresentationStubs.m"\n' + parser_source(source) +
             '\n@implementation VDTProcessConfiguration\n' +
             '\n\n'.join(function_source(source, prefix) for prefix in METHOD_PREFIXES) +
             '\n@end\n')

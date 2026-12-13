@@ -110,8 +110,7 @@ typedef NS_ENUM(NSInteger, UIAlertActionStyle) {
 @interface VDTProcessConfiguration (CheckDisplaySentinel)
 - (NSArray *)vdtCheckResultSpecifiers;
 - (void)vdtRefreshCheckResults;
-- (void)vdtMarkNiceCheckPending;
-- (void)vdtNiceCheckDidRefresh;
+- (void)vdtMarkNiceCheckPendingSince:(NSTimeInterval)stamp;
 @end
 
 @interface VDTActionListController : NSObject

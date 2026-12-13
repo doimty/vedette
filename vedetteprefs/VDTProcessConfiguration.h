@@ -25,8 +25,7 @@
 - (VDTNicePreferences *)vdtNicePreferences;
 - (void)vdtReloadIndependentRules;
 - (NSArray *)vdtCheckResultSpecifiers;
-- (void)vdtMarkNiceCheckPending;
-- (void)vdtNiceCheckDidRefresh;
+- (void)vdtMarkNiceCheckPendingSince:(NSTimeInterval)stamp;
 - (void)vdtRefreshCheckResults;
 - (void)vdtFollowMemoryApp;
 - (void)vdtFollowJetsamApp;

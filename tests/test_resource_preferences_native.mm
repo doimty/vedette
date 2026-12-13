@@ -1,4 +1,6 @@
 #import "PreferencesHost.h"
+#import "VDTNiceShared.h"
+#import "VDTResourceShared.h"
 #include <assert.h>
 #include <limits.h>
 #include <math.h>
@@ -322,6 +324,8 @@ int main(void) {
             [@"vdt-resource-preferences-" stringByAppendingString:NSUUID.UUID.UUIDString]];
         assert([fm createDirectoryAtPath:root withIntermediateDirectories:YES attributes:nil error:nil]);
         assert(setenv("VDT_RESOURCE_PREFS_FIXTURE_ROOT", root.UTF8String, 1) == 0);
+        assert([VDTNiceStateDirectory() isEqual:[root stringByAppendingPathComponent:@"nice"]]);
+        assert([VDTResourceStateDirectory() isEqual:[root stringByAppendingPathComponent:@"resource"]]);
         NSDictionary *base = @{
             @"enabled": @YES, @"sentinel": @"untouched",
             @"appConfigs": @[@{@"bundleIdentifier": @"same.id", @"enabled": @YES,

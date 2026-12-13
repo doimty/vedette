@@ -92,34 +92,35 @@ def runtime_contract(runtime):
     has(runtime,
         'static NSArray<NSDictionary *> *normalized_resource_rules_snapshot;',
         'current_normalized_resource_rules_sync(void){',
-        # Resource rules use the STRICT snapshot reader, never the legacy
-        # getPrefs() convenience that collapses unreadable files to @{}.
-        'vdt_resource_rules_from_prefs(VDTResourceReadPreferences())',
+        # Share the strictly read snapshot across all three mechanisms.
+        'if (!fp.missing) return VDTResourceReadPreferences();',
+        'NSDictionary *newPrefs = read_prefs_for_reload(fingerprint);',
+        'if (!newPrefs || !prefs_fingerprint_equal(fingerprint, prefs_fingerprint_now()))',
         'vdt_resolve_targets_checked(configs, current_normalized_resource_rules_sync(), &scanComplete, &scanError);',
         'vdt_targets_for_pid(pid, configs, current_normalized_resource_rules_sync());',
-        'NSDictionary *resourcePrefs = VDTResourceReadPreferences();',
+        'NSDictionary *resourcePrefs = fingerprint.missing ? nil : newPrefs;',
         'NSArray<NSDictionary *> *resourceRules = vdt_resource_rules_from_prefs(resourcePrefs);',
         'normalized_resource_rules_snapshot = [resourceRules copy];',
         'vdt_resource_reload(resourcePrefs);',
         'vdt_resolve_targets_checked(configs, resourceRules, &scanComplete, &scanError);',
-        'vdt_resolve_targets(restoreConfigs, vdt_resource_rules_from_prefs(getTempPrefs()))',
-        '[restoreTarget removeObjectForKey:VDTTargetMemoryRuleKey];',
-        '[restoreTarget removeObjectForKey:VDTTargetJetsamRuleKey];',
-        'for (NSDictionary *target in vdt_nice_resolve_targets(prefs))',
-        'vdt_nice_apply(target);')
+        'reloadPrefsSync(YES);', 'vdt_apply_targets(vdt_resolve_targets(restoreConfigs, @[]));')
     independent = function_source(runtime, 'static void apply_resource_targets_sync')
     has(independent, '\n    for (NSDictionary *target in targets) vdt_apply_resource_target(target);\n',
-        'vdt_resource_reconcile(targets);', 'vdt_resource_publish();', 'schedule_resource_retry_sync();',
-        'vdt_resource_begin_check(targets, enumerationComplete, scanError);')
+        'if (fullSnapshot) vdt_resource_reconcile(resource_retry_targets);', 'vdt_resource_publish();',
+        'if (fullSnapshot && enumerationComplete)', 'resource_retry_targets = byInstance.allValues;',
+        'schedule_resource_retry_sync();', 'if (fullSnapshot) vdt_resource_begin_check(targets, enumerationComplete, scanError);')
     has(runtime, 'invalidate_resource_retry_sync();',
         'apply_resource_targets_sync(targets, YES, scanComplete, scanError);',
         'apply_resource_targets_sync(targets, NO, NO, 0);')
     retry = function_source(runtime, 'static void niceRefreshCallback')
+    has(retry, 'reload_prefs_if_changed_sync()', 'vdt_nice_reload(VDTGetPrefs());',
+        'for (NSDictionary *target in vdt_nice_resolve_targets_from_rules(current_normalized_nice_rules_sync()))',
+        'vdt_nice_apply(target);')
     assert 'vdt_resolve_targets' not in retry and 'vdt_resource_rules_from_prefs' not in retry, 'nice retry cannot own CPU/resource resolution'
     # Legacy empty-default reads/scans must not return: a failed preference read
     # or an incomplete PID snapshot is not rule deletion authority.
     for stale in ('vdt_resolve_targets(configs);', 'vdt_targets_for_pid(pid, configs);',
-                  'vdt_resource_rules_from_prefs(VDTGetPrefs())', 'vdt_resource_reload(newPrefs);'):
+                  'vdt_resource_rules_from_prefs(getPrefs())', 'vdt_resource_reload(newPrefs);'):
         assert stale not in runtime, 'stale pre-resource call remains: ' + stale
 
 
@@ -150,8 +151,8 @@ class ResourceManagerIntegration(unittest.TestCase):
 
     def test_legacy_empty_default_preferences_read_is_rejected(self):
         mutated = self.runtime.replace(
-            'vdt_resource_rules_from_prefs(VDTResourceReadPreferences())',
-            'vdt_resource_rules_from_prefs(VDTGetPrefs())', 1)
+            'if (!fp.missing) return VDTResourceReadPreferences();',
+            'if (!fp.missing) return getPrefs();', 1)
         self.assertNotEqual(mutated, self.runtime)
         with self.assertRaises(AssertionError):
             runtime_contract(mutated)
@@ -174,7 +175,7 @@ class ResourceManagerIntegration(unittest.TestCase):
 
     def test_cpu_resource_coupled_nice_retry_is_rejected(self):
         mutated = self.runtime.replace(
-            'for (NSDictionary *target in vdt_nice_resolve_targets(prefs))',
+            'for (NSDictionary *target in vdt_nice_resolve_targets_from_rules(current_normalized_nice_rules_sync()))',
             'for (NSDictionary *target in vdt_resolve_targets(vdt_configs_from_prefs(prefs), vdt_resource_rules_from_prefs(prefs)))', 1)
         self.assertNotEqual(mutated, self.runtime)
         with self.assertRaises(AssertionError): runtime_contract(mutated)

@@ -10,6 +10,7 @@ import platform
 import shutil
 import subprocess
 import tempfile
+from test_resource_preferences_native import function_source
 
 ROOT = Path(__file__).resolve().parents[1]
 C_SOURCES = ['VDTNicePolicy', 'VDTNiceStore', 'VDTProcessIdentity',
@@ -53,18 +54,17 @@ def source_checks(root):
     assert 'vdt_nice_apply' not in launch, 'CPU launch still owns nice dispatch'
     assert 'vdt_nice_targets_for_pid_from_rules(pid, current_normalized_nice_rules_sync())' in life
     handler = life[life.index('static void handle_reported_pid_sync'):life.index('// Core prefs reload logic')]
-    assert 'VDTGetPrefs' not in handler and 'VDTNiceRulesFromPrefs' not in handler
+    assert 'VDTNiceRulesFromPrefs' not in handler and 'getPrefs()' not in handler
     assert 'normalized_nice_rules_snapshot = [VDTNiceRulesFromPrefs(newPrefs) copy];' in life
-    for begin, end in [('reconcile_unreported_processes_sync', 'schedule_launch_catch_up_sync'),
-                       ('reloadPrefsSync', 'reloadPrefs()'),
-                       ('restoreAllMonitors()', 'prefsChangedCallback'),
-                       ('niceRefreshCallback', 'current_executable_path')]:
-        body = life[life.index(begin):life.index(end, life.index(begin) + len(begin))]
-        expected_resolver = ('vdt_nice_resolve_targets_from_rules(current_normalized_nice_rules_sync())'
-            if begin in ('reconcile_unreported_processes_sync', 'reloadPrefsSync')
-            else 'vdt_nice_resolve_targets(prefs)')
-        assert expected_resolver in body, begin
+    for begin in ('static void reconcile_unreported_processes_sync(){',
+                  'static BOOL reloadPrefsSync(BOOL restoringCPU){', 'static void niceRefreshCallback('):
+        body = function_source(life, begin)
+        assert 'vdt_nice_resolve_targets_from_rules(current_normalized_nice_rules_sync())' in body, begin
         assert 'vdt_nice_publish()' in body, begin
+    assert 'reloadPrefsSync(YES);' in function_source(life, 'static void restoreAllMonitors(){')
+    retry = function_source(life, 'static void niceRefreshCallback(')
+    assert retry.index('reload_prefs_if_changed_sync()') < retry.index('if (!reloaded)') < retry.index('vdt_nice_reload(VDTGetPrefs())')
+    assert 'vdt_apply_target(' not in retry and 'vdt_resource_reload(' not in retry
     assert 'NSDictionary *rule = ruleForTarget(target, rules);\n    if (protectedRule(rule)' in runtime
     assert 'target = targetWithSource(target, rule);' in runtime
     assert 'if (key) allRules[key] = ruleForTarget(target, rules);' in runtime

@@ -88,7 +88,7 @@ static int fixtureStoreError, fixtureStoreCalls;
 // Byte-level and deep-plist views of the store used by the receipt tests.
 static NSDictionary *statusFile(VDTNiceCoordinator *c) {
     int error = 0;
-    NSDictionary *plist = readPlist(&c->store, VDT_NICE_STATUS, &error);
+    NSDictionary *plist = VDTReadState(&c->store, VDT_NICE_STATUS, &error);
     return error ? nil : plist;
 }
 static NSData *stateBytes(const char *name) {
@@ -138,6 +138,7 @@ int main(void) {
         if (geteuid() != 0) { fputs("native tests require root for isolated root-owned fixtures\n",stderr); return 77; }
         char path[] = "/tmp/vedette-nice-native.XXXXXX";
         REQUIRE(mkdtemp(path) != NULL); testRoot = @(path);
+        REQUIRE([VDTNiceStateDirectory() isEqual:[testRoot stringByAppendingString:@"/var/tmp/vedette-state/nice"]]);
         NSFileManager *fm = NSFileManager.defaultManager;
         REQUIRE([fm createDirectoryAtPath:VDTTestJbroot(@"/var/tmp") withIntermediateDirectories:YES attributes:nil error:nil]);
         REQUIRE([fm createDirectoryAtPath:VDTTestJbroot(@"/var/mobile/Library/Preferences") withIntermediateDirectories:YES attributes:nil error:nil]);
@@ -160,7 +161,7 @@ int main(void) {
         REQUIRE(niceNow == 10 && [storedEntry(c)[@"original"] isEqual:@(-1)]);
         cycle(c, prefs(NO,10,@"c")); REQUIRE(niceNow == -1 && c->records.count == 0);
         REQUIRE([VDTNiceMatchingStatus(@"test-worker",VDTConfigTypeDaemon,prefs(NO,10,@"c"))[@"state"] isEqual:@"restored"]);
-        REQUIRE(VDTNiceMatchingStatus(@"test-worker",VDTConfigTypeDaemon,prefs(NO,10,@"stale")) == nil);
+        REQUIRE([VDTNiceMatchingStatus(@"test-worker",VDTConfigTypeDaemon,prefs(NO,10,@"stale"))[@"state"] isEqual:@"settings-not-loaded"]);
         REQUIRE(VDTNiceMatchingStatus(@"test-worker",VDTConfigTypeDaemon,prefs(NO,9,@"c")) == nil);
         clearFixture(); c = [VDTNiceCoordinator new]; cycle(c,prefs(YES,5,@"a"));
         NSMutableDictionary *globalOff = [prefs(YES,5,@"a") mutableCopy]; globalOff[@"enabled"] = @NO;
@@ -211,7 +212,7 @@ int main(void) {
         junk[legacyKey] = @{@"target": legacyAppex, @"record": legacyRecord};
         REQUIRE(writePlist(&c->store,VDT_NICE_JOURNAL,@{@"version":@1,@"boot":@"previous-boot",@"records":junk}) == 0);
         c = [VDTNiceCoordinator new]; cycle(c,@{}); REQUIRE(c->loadError == 0 && c->records.count == 0 && writeCount == 1);
-        int junkError = 0; NSDictionary *junkFile = readPlist(&c->store,VDT_NICE_JOURNAL,&junkError);
+        int junkError = 0; NSDictionary *junkFile = VDTReadState(&c->store,VDT_NICE_JOURNAL,&junkError);
         REQUIRE(!junkError && [junkFile[@"boot"] isEqual:VDTNiceBootToken()] && [junkFile[@"records"] count] == 0);
         // Format drift on a current-boot journal: unreadable entries are
         // dropped, readable records kept, and the store stays usable.
@@ -221,7 +222,7 @@ int main(void) {
         REQUIRE(writePlist(&c->store,VDT_NICE_JOURNAL,@{@"version":@1,@"boot":VDTNiceBootToken(),@"records":mixed}) == 0);
         c = [VDTNiceCoordinator new]; cycle(c,prefs(YES,5,@"a"));
         REQUIRE(c->loadError == 0 && c->records.count == 1 && c->records[legacyKey] == nil && niceNow == 5);
-        int mixedError = 0; NSDictionary *mixedFile = readPlist(&c->store,VDT_NICE_JOURNAL,&mixedError);
+        int mixedError = 0; NSDictionary *mixedFile = VDTReadState(&c->store,VDT_NICE_JOURNAL,&mixedError);
         REQUIRE(!mixedError && [mixedFile[@"records"] count] == 1);
         // While this coordinator still owns in-memory records, an alien file
         // keeps the strict guarded form instead of being merged or dropped.
@@ -232,7 +233,7 @@ int main(void) {
         REQUIRE(writePlist(&c->store,VDT_NICE_REQUEST,@{@"version":@1,@"boot":VDTNiceBootToken(),@"nonce":@"test-removal"}) == 0);
         cycle(c,prefs(YES,5,@"a"));
         REQUIRE(c->paused && niceNow == -1 && c->records.count == 0);
-        int error = 0; NSDictionary *receipt = readPlist(&c->store,VDT_NICE_STATUS,&error);
+        int error = 0; NSDictionary *receipt = VDTReadState(&c->store,VDT_NICE_STATUS,&error);
         REQUIRE(!error && [receipt[@"restoreNonce"] isEqual:@"test-removal"] && [receipt[@"recordCount"] isEqual:@0]);
 
         // No reload between a transient failure and its automatic retry.
@@ -321,17 +322,29 @@ int main(void) {
         NSDictionary *liveRow = VDTNiceMatchingStatus(@"test-worker", VDTConfigTypeDaemon, compactPrefs);
         REQUIRE([liveRow[@"state"] isEqual:@"applied"] && [liveRow[@"observed"] isEqual:@5]);
         REQUIRE([liveRow[@"checkedAt"] doubleValue] > 0 && [liveRow[@"error"] isEqual:@0]);
-        REQUIRE(VDTNiceMatchingStatus(@"test-worker", VDTConfigTypeDaemon, prefs(YES,5,@"compact-z")) == nil);
+        REQUIRE([VDTNiceMatchingStatus(@"test-worker", VDTConfigTypeDaemon, prefs(YES,5,@"compact-z"))[@"state"] isEqual:@"settings-not-loaded"]);
         // Rules that never executed and left no recovery record are ordinary:
         // an empty "nothing to do" row would be a lie, so both the disabled and
         // the enabled-but-never-attempted variants are dropped from the receipt.
         REQUIRE(VDTNiceMatchingStatus(@"idle-worker", VDTConfigTypeDaemon, compactPrefs) == nil);
-        REQUIRE(VDTNiceMatchingStatus(@"idle-worker-2", VDTConfigTypeDaemon, compactPrefs) == nil);
-        int compactError = 0; NSDictionary *compactReceipt = readPlist(&c->store, VDT_NICE_STATUS, &compactError);
+        REQUIRE([VDTNiceMatchingStatus(@"idle-worker-2", VDTConfigTypeDaemon, compactPrefs)[@"state"] isEqual:@"target-not-running"]);
+        int compactError = 0; NSDictionary *compactReceipt = VDTReadState(&c->store, VDT_NICE_STATUS, &compactError);
         NSString *liveKey = ruleKey(target());
         REQUIRE(!compactError && [compactReceipt[@"rules"][liveKey][@"state"] isEqual:@"applied"]);
         REQUIRE(compactReceipt[@"rules"][@"1:idle-worker"] == nil);
         REQUIRE(compactReceipt[@"rules"][@"1:idle-worker-2"] == nil);
+        REQUIRE(VDTNiceLastReceiptStamp() == [compactReceipt[@"rulesLoadedAt"] doubleValue]);
+        REQUIRE([liveRow[@"receiptStamp"] isEqual:compactReceipt[@"rulesLoadedAt"]]);
+        for (NSDictionary *change in @[@{@"paused": @YES}, @{@"storeError": @(EIO)},
+            @{@"paused": @0}, @{@"storeError": @NO}, @{@"storeError": @0.0},
+            @{@"version": @YES}, @{@"updatedAt": @0}, @{@"rulesLoadedAt": @"bad"},
+            @{@"rules": @{@"1:idle-worker-2": @"broken"}}, @{@"rules": @{@"1:idle-worker-2": @{}}}]) {
+            NSMutableDictionary *incomplete = [compactReceipt mutableCopy];
+            [incomplete addEntriesFromDictionary:change];
+            REQUIRE(writePlist(&c->store, VDT_NICE_STATUS, incomplete) == 0);
+            REQUIRE(VDTNiceMatchingStatus(@"idle-worker-2", VDTConfigTypeDaemon, compactPrefs) == nil);
+        }
+        REQUIRE(writePlist(&c->store, VDT_NICE_STATUS, compactReceipt) == 0);
         // Invalid authority and protected daemons keep their diagnostic rows.
         NSDictionary *invalidRow = VDTNiceMatchingStatus(@"broken-worker", VDTConfigTypeDaemon, compactPrefs);
         REQUIRE([invalidRow[@"valid"] isEqual:@NO] && [invalidRow[@"state"] isEqual:@"invalid"]);

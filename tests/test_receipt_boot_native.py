@@ -10,6 +10,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from receipt_delta import before_receipts
 
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE = '1a5e270'
@@ -54,7 +55,8 @@ def source_contract():
                     'VDTPolicyTransition.h', 'VDTProcessIdentity.c',
                     'VDTProcessIdentity.h', 'nicectl/main.mm']
     for name in frozen_files:
-        require((ROOT / name).read_bytes() == gitshow(name), 'frozen policy/helper/store changed: ' + name)
+        actual = before_receipts(name, (ROOT / name).read_bytes(), strict=True)
+        require(actual == gitshow(name), 'frozen policy/helper/store changed: ' + name)
     frozen_functions = {
         NICE: ['NSString *VDTNiceBootToken(void)', 'BOOL VDTNiceParseValue(id value, int *result)',
                'NSDictionary<NSString *, NSDictionary *> *VDTNiceRulesFromPrefs(NSDictionary *prefs)'],
@@ -70,10 +72,14 @@ def source_contract():
                          'BOOL VDTProcessConfigHasCPUFields(NSDictionary *entry)'],
     }
     for name, signatures in frozen_functions.items():
-        actual, baseline = (ROOT / name).read_text(), gitshow(name).decode()
+        actual = before_receipts(name, (ROOT / name).read_text(), strict=True)
+        baseline = gitshow(name).decode()
         for signature in signatures:
             require(function_source(actual, signature) == function_source(baseline, signature),
                     'frozen legacy/CPU/nice function changed: ' + name + ':' + signature)
+    for name, call in (('VDTNiceRuntime.mm', 'VDTMigrateState(&store, boot, NO, NO, niceLegacyRecordsValid)'),
+                       ('VDTResourceRuntime.mm', 'VDTMigrateState(&store, resourceBoot, YES, restoreLegacy, resourceRecordsValid)')):
+        require(call in (ROOT / name).read_text(), 'missing validated state migration: ' + name)
     from comfort_delta import COMFORT_PATHS, without_comfort_rules
     require('VDTResourceRuntime.mm' in COMFORT_PATHS,
             'resource runtime must stay inside the reviewed comfort delta')
@@ -81,7 +87,7 @@ def source_contract():
             subprocess.check_output(['git', 'show', COMFORT_BASE + ':VDTResourceRuntime.mm'], cwd=ROOT),
             'resource runtime bytes outside the reviewed comfort delta')
     for name, signature, variable in [
-        (NICE, 'NSDictionary *VDTNiceMatchingStatusWithHost(', 'receipt'),
+        (NICE, 'static NSDictionary *niceReadReceipt(', 'receipt'),
         ('VDTResourceShared.mm', 'NSDictionary *VDTResourceMatchingStatus(', 'raw'),
     ]:
         body = function_source((ROOT / name).read_text(), signature)
@@ -91,7 +97,7 @@ def source_contract():
     require('sudo python3 -B tests/test_receipt_boot_native.py --require-native' in
             (ROOT / 'ci/run_host_tests.sh').read_text(), 'missing required native CI gate')
     fixture = FIXTURE.read_text()
-    for marker in ['writer-attaches-session', 'same-session-different-boottime',
+    for marker in ['isolated-state', 'writer-attaches-session', 'same-session-different-boottime',
                    'foreign-session-same-legacy-rejected', 'invalid-session-no-legacy-fallback',
                    'query-failure-no-legacy-fallback', 'invalid-kernel-uuid-no-fallback',
                    'writer-legacy-on-query-failure', 'legacy-read-does-not-rewrite',

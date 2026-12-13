@@ -12,3 +12,4 @@
 PSSpecifier *VDTCheckSummarySpecifier(NSDictionary *model, NSString *symbol);
 // Maps a model's compactTone string to a chip tone.
 VDTTone VDTCheckToneForModel(NSDictionary *model);
+NSString *VDTSummaryChipText(NSDictionary *model, Class owner);

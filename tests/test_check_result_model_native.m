@@ -217,7 +217,13 @@ int main(void) {
         batch=countedReceipt(base,allConfirmed,nil); batch[@"checkBatch"]=@8; rows=project(nice,nil,nil,batch);
         REQ("summary-stale-row", [rows[1][@"compactState"] isEqual:@"Not confirmed"]);
         batch=countedReceipt(base,allConfirmed,nil); NSMutableDictionary *latest=[batch[@"latestCheck"] mutableCopy]; latest[@"batch"]=@8; batch[@"latestCheck"]=latest;
-        rows=project(nice,nil,nil,batch); REQ("summary-stale-latest", [rows[1][@"compactState"] isEqual:@"Not confirmed"]);
+        latest[@"enumerationComplete"]=@NO;
+        rows=project(nice,nil,nil,batch); REQ("summary-other-batch", [rows[1][@"compactState"] isEqual:@"Confirmed (3/3)"] &&
+            [fieldValue(rows[1],@"diagnosticFields",@"latestBatch") isEqual:@"8"]);
+        [batch removeObjectForKey:@"latestCheck"];
+        rows=project(nice,nil,nil,batch);
+        REQ("summary-missing-latest", [rows[1][@"compactState"] isEqual:@"Not confirmed"] &&
+            ![rows[1][@"compactTone"] isEqual:@"ok"]);
         for (NSDictionary *invalidLatest in @[@{@"version":@YES},@{@"batch":@YES},@{@"enumerationComplete":@1},
             @{@"error":@YES},@{@"error":@(-1)},@{@"error":@(UINT32_MAX)},@{@"attemptedAt":@YES},@{@"attemptedAt":@0}]) {
             batch=countedReceipt(base,allConfirmed,nil); latest=[batch[@"latestCheck"] mutableCopy]; [latest addEntriesFromDictionary:invalidLatest]; batch[@"latestCheck"]=latest;

@@ -141,7 +141,7 @@ def nice_contract(source):
     assert 'VDTNiceHasIndependentRule(self.identifier, self.configurationType, getPrefs())' in inheritance
     assert inheritance.count('[_owner reloadSpecifier:') == 2, 'inheritance reload reaches the owner'
     save = function_source(body, '- (void)saveValue:')
-    for text in ('[self setPendingStatusAndReload];', '[self updateInheritancePresentation];',
+    for text in ('[self setPendingStatusAndReloadSince:stamp];', '[self updateInheritancePresentation];',
                  '[_owner vdtReloadIndependentRules];'):
         assert text in save, 'lost parent refresh: ' + text
     setter = function_source(body, '- (void)setPreferenceValue:')
@@ -226,6 +226,7 @@ def native_source(list_text, nice_text, owner_text):
     pieces = [function_source(list_text, prefix) for prefix in LIST_FUNCS]
     body = nice_text[nice_text.index(NICE_MARKERS[2]) + len(NICE_MARKERS[2]):nice_text.rindex('@end')]
     return ('#import "PreferencesHost.h"\n'
+            '#import "tests/RulePagePresentationStubs.m"\n'
             '#import "vedetteprefs/VDTListOrder.h"\n'
             '#import "VDTNiceShared.h"\n'
             '#import "VDTResourceShared.h"\n'
@@ -265,10 +266,10 @@ MUTANTS = (
          new='entry[key] = isSwitch ? value : @(numeric);\n    if (!isSwitch) entry[VDT_NICE_ENABLED_KEY] = @YES;',
          tag='nice.value-no-autoenable', contract=nice_shared_contract),
     dict(id='lost-parent-refresh', file=NICE,
-         old=('    [self setPendingStatusAndReload];\n    [self updateInheritancePresentation];\n'
+         old=('    [self setPendingStatusAndReloadSince:stamp];\n    [self updateInheritancePresentation];\n'
               '    [self updateProtectedSwitchAvailability];\n    [_owner reloadSpecifier:specifier animated:NO];\n'
               '    [_owner vdtReloadIndependentRules];'),
-         new=('    [self setPendingStatusAndReload];\n    [self updateProtectedSwitchAvailability];\n'
+         new=('    [self setPendingStatusAndReloadSince:stamp];\n    [self updateProtectedSwitchAvailability];\n'
               '    [_owner reloadSpecifier:specifier animated:NO];\n    [_owner vdtReloadIndependentRules];'),
          tag='nice.owner-reload', contract=nice_contract),
     dict(id='cpu-family-skip-gone', file=SHARED, old=CPU_SKIP, new='(cpuField && NO)',

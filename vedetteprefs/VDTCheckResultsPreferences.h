@@ -7,6 +7,5 @@
 - (instancetype)initWithOwner:(VDTProcessConfiguration *)owner;
 - (NSArray<PSSpecifier *> *)specifiers;
 - (void)refreshDisplay;
-- (void)markNicePending;
-- (void)niceResultDidChange;
+- (void)markNicePendingSince:(NSTimeInterval)stamp;
 @end

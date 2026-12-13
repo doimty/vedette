@@ -122,7 +122,7 @@ static NSArray *readRows(void) {
     unsigned beforeNilReceipt = resourceNilSnapshotReads, beforeRules = resourceRuleReads;
     NSMutableDictionary *context = [@{@"type": @(fixtureType), @"identifier": fixtureIdentifier} mutableCopy];
     if (fixtureHost) context[@"host"] = fixtureHost;
-    NSArray *rows = VDTReadCheckResultModels(context, NO, nil);
+    NSArray *rows = VDTReadCheckResultModels(context, NO, NULL, nil);
     REQ("single-preference-snapshot", preferenceReads == beforePrefs + 1);
     REQ("nice-uses-snapshot", niceRuleReads == beforeNiceRule + (fixturePrefs ? 1u : 0u) &&
         niceReceiptReads == beforeNiceReceipt + (fixturePrefs ? 1u : 0u));
@@ -155,7 +155,7 @@ static void setUpReceipts(NSDictionary *prefs) {
         @"value": nice[@"niceValue"], @"revision": @""});
     fixtureNiceReceipt = binaryRoundTrip(@{@"state": @"applied", @"evidence": @"matched-without-set", @"observed": @5,
         @"original": @0, @"error": @0, @"targetCount": @1, @"pendingCount": @0,
-        @"checkedAt": @1700000000, @"observedAt": @1700000000});
+        @"checkedAt": @1700000000, @"observedAt": @1700000000, @"receiptStamp": @100});
     NSDictionary *summary = @{@"version": @1, @"batch": @1, @"scope": @"identified-targets",
         @"enumerationComplete": @YES, @"total": @1, @"applied": @1, @"restored": @0,
         @"failed": @0, @"pending": @0, @"unknown": @0, @"disabled": @0};
@@ -164,6 +164,7 @@ static void setUpReceipts(NSDictionary *prefs) {
         @"memoryObserved": @[@64, @1, @128, @1], @"priorityObserved": @10,
         @"checkedAt": @1700000000, @"memoryObservedAt": @1700000000, @"priorityObservedAt": @1700000000,
         @"pid": @42, @"instanceCount": @1, @"checkBatch": @1,
+        @"sourceDarwinMajor": @22, // The saved band belongs to Darwin 21.
         @"summaries": @{@"memory": summary, @"priority": summary},
         @"latestCheck": @{@"version": @1, @"batch": @1, @"enumerationComplete": @YES,
                           @"error": @0, @"attemptedAt": @1700000000}});
@@ -272,6 +273,37 @@ int main(void) {
             REQ("single-summary-counts", [field(rows[index], @"diagnosticFields", @"summaryConfirmed") isEqual:@"1"] &&
                 [field(rows[index], @"diagnosticFields", @"summaryTotal") isEqual:@"1"]);
         }
+
+        REQ("jetsam-saved-version", [rows[2][@"sourceDarwinMajor"] isEqual:@21]);
+        NSMutableDictionary *retry = [@{@"type": @(fixtureType), @"identifier": fixtureIdentifier,
+            @"niceRequestStamp": @100} mutableCopy];
+        BOOL answered = YES;
+        rows = VDTReadCheckResultModels(retry, YES, &answered, nil);
+        REQ("old-notification-still-pending", !answered && [rows[0][@"compactBusy"] boolValue]);
+        retry[@"niceNoResponse"] = @YES;
+        rows = VDTReadCheckResultModels(retry, NO, &answered, nil);
+        REQ("same-revision-old-success", !answered && [rows[0][@"compactState"] isEqual:@"No response"] &&
+            [field(rows[0], @"coreFields", @"observed") isEqual:@"5"]);
+        NSMutableDictionary *fresh = [fixtureNiceReceipt mutableCopy]; fresh[@"receiptStamp"] = @101;
+        fixtureNiceReceipt = fresh;
+        rows = VDTReadCheckResultModels(retry, NO, &answered, nil);
+        REQ("late-response", answered && [rows[0][@"compactState"] isEqual:@"Confirmed"]);
+        fresh[@"state"] = @"settings-not-loaded";
+        rows = VDTReadCheckResultModels(retry, YES, &answered, nil);
+        REQ("wrong-revision-pending", !answered && [rows[0][@"compactBusy"] boolValue]);
+        rows = VDTReadCheckResultModels(retry, NO, &answered, nil);
+        REQ("wrong-revision-warning", !answered && [rows[0][@"compactState"] isEqual:@"Settings not loaded"]);
+        fixtureNiceReceipt = nil;
+        rows = VDTReadCheckResultModels(retry, NO, &answered, nil);
+        REQ("enabled-missing-response", !answered && [rows[0][@"compactState"] isEqual:@"No response"]);
+        for (NSString *key in @[@"enabled", @"requestedEnabled", @"present", @"valid"]) {
+            NSMutableDictionary *inactive = [fixtureNiceRule mutableCopy]; inactive[key] = @NO;
+            fixtureNiceRule = inactive;
+            rows = VDTReadCheckResultModels(retry, NO, &answered, nil);
+            REQ("inactive-no-timeout", ![rows[0][@"compactState"] isEqual:@"No response"]);
+            setUpReceipts(valid); fixtureNiceReceipt = nil;
+        }
+        setUpReceipts(valid);
 
         // A serialized BOOL false is valid, unlike the serialized integer zero.
         NSMutableDictionary *paused = [valid mutableCopy]; paused[@"enabled"] = @NO;

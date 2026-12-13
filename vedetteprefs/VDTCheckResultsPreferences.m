@@ -16,7 +16,7 @@
     NSArray<PSSpecifier *> *_specifiers;
     NSArray<PSSpecifier *> *_resultRows;
     BOOL _buildingSpecifiers, _nicePending, _refreshScheduled;
-    BOOL _niceNoResponse;
+    NSNumber *_niceRequestStamp;
     NSUInteger _pendingGeneration;
     int _resourceToken;
     BOOL _resourceObserverRegistered;
@@ -58,25 +58,28 @@
     VDTConfigType type = [_owner vdtNiceConfigurationType];
     NSString *host = type == VDTConfigTypeExtension ? [self verifiedHostForIdentifier:identifier] : nil;
     NSMutableDictionary *context = [@{@"identifier": identifier, @"type": @(type),
-        @"nicePending": @(_nicePending), @"niceNoResponse": @(_niceNoResponse)} mutableCopy];
+        @"nicePending": @(_nicePending)} mutableCopy];
+    if (_niceRequestStamp) {
+        context[@"niceRequestStamp"] = _niceRequestStamp;
+        context[@"niceNoResponse"] = _nicePending ? @NO : @YES;
+    }
     if (host) context[@"host"] = host;
     return [context copy];
 }
 - (void)reloadModels {
     if (!_owner || !_resultRows.count) return;
     NSDictionary *context = [self checkContext];
-    NSArray *models = VDTReadCheckResultModels(context, _nicePending,
+    BOOL answered = NO;
+    NSArray *models = VDTReadCheckResultModels(context, _nicePending, &answered,
         ^NSString *(NSString *key) { return VDTLoc(self.class, key); });
+    if (answered) {
+        _nicePending = NO;
+        _niceRequestStamp = nil;
+        context = [self checkContext];
+    }
     for (NSUInteger index = 0; index < _resultRows.count && index < models.count; index++) {
         PSSpecifier *row = _resultRows[index];
         NSDictionary *model = models[index];
-        // Display-only busy flag for the chip spinner: the nice row while this
-        // page has requested a check. Never derived from localized text.
-        if (index == 0 && _nicePending) {
-            NSMutableDictionary *busy = [model mutableCopy];
-            busy[@"compactBusy"] = @YES;
-            model = [busy copy];
-        }
         [row setName:model[@"title"]];
         [row setProperty:model forKey:@"vdtCheckModel"];
         // Refresh navigation identity along with the displayed result. A cached
@@ -119,29 +122,20 @@
 }
 - (void)refreshDisplay {
     // Explicitly reread historical files, not a request for live verification.
-    _nicePending = NO;
-    _niceNoResponse = NO; ++_pendingGeneration;
     [self reloadModels];
 }
-- (void)markNicePending {
+- (void)markNicePendingSince:(NSTimeInterval)stamp {
     _nicePending = YES;
-    _niceNoResponse = NO;
-    // A save or retry is answered by the writer's results notification. Never
-    // wait forever: after the timeout say that no result arrived.
+    _niceRequestStamp = @(stamp);
+    // Recheck the file at the deadline in case the notification was lost.
     NSUInteger generation = ++_pendingGeneration;
     __weak VDTCheckResultsPreferences *weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         VDTCheckResultsPreferences *strongSelf = weakSelf;
         if (!strongSelf || generation != strongSelf->_pendingGeneration || !strongSelf->_nicePending) return;
         strongSelf->_nicePending = NO;
-        strongSelf->_niceNoResponse = YES;
         [strongSelf reloadModels];
     });
-    [self reloadModels];
-}
-- (void)niceResultDidChange {
-    _nicePending = NO;
-    _niceNoResponse = NO; ++_pendingGeneration;
     [self reloadModels];
 }
 - (void)requestNiceRetry {

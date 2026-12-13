@@ -16,6 +16,7 @@ import visual_delta
 from visual_delta import (ROOT, VISUAL_BASE, VISUAL_PATHS, VISUAL_WHITESPACE_ADDITION,
                           parse_visual_regions, visual_baseline, visual_regions, without_visual_rules)
 from verify_release_layout import VERSION as VERIFIED_VERSION
+from receipt_delta import before_receipts
 
 EXPECTED_PATHS = frozenset({
     'vedetteprefs/VDTCheckDetailsController.m', 'vedetteprefs/VDTCheckFieldCell.m',
@@ -48,7 +49,7 @@ class VisualProjection(unittest.TestCase):
         }
         for path, expected in fields.items():
             with self.subTest(path=path):
-                self.assertEqual((ROOT / path).read_bytes().count(expected), 1)
+                self.assertEqual(before_receipts(path, (ROOT / path).read_bytes(), strict=True).count(expected), 1)
 
     def test_fixed_base_and_narrow_existing_scope(self):
         self.assertEqual(VISUAL_BASE, '7cef39b6058f699e2c5bd7f17a1562f37a6aeb4c')
@@ -57,7 +58,7 @@ class VisualProjection(unittest.TestCase):
         self.assertEqual(len(VISUAL_PATHS), 13)
         regions = visual_regions()
         self.assertLessEqual(set(regions), EXPECTED_PATHS)
-        changed = {path for path in VISUAL_PATHS if (ROOT / path).read_bytes() != visual_baseline(path)}
+        changed = {path for path in VISUAL_PATHS if without_launch_symbols(path, (ROOT / path).read_bytes()) != visual_baseline(path)}
         self.assertEqual(set(regions), changed)
         for path in VISUAL_PATHS:
             with self.subTest(path=path):

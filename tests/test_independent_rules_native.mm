@@ -7,6 +7,7 @@
 // counters are faked. No UIKit, no real device, no privileged path.
 #import "PreferencesHost.h"
 #import "VDTNiceShared.h"
+#import "VDTResourceShared.h"
 #import "vedetteprefs/VDTListPresentation.h"
 #import "vedetteprefs/VDTNicePreferences.h"
 #import <CoreFoundation/CoreFoundation.h>
@@ -126,8 +127,7 @@ extern "C" uint32_t VDTTestNotifyPost(const char *name) {
 // New check-display behavior is tested separately; do not fake its algorithm.
 - (NSArray *)vdtCheckResultSpecifiers { return @[]; }
 - (void)vdtRefreshCheckResults {}
-- (void)vdtMarkNiceCheckPending {}
-- (void)vdtNiceCheckDidRefresh {}
+- (void)vdtMarkNiceCheckPendingSince:(NSTimeInterval)stamp { (void)stamp; }
 @end
 
 @implementation VDTActionListController
@@ -716,6 +716,8 @@ int main(void) {
         NSError *error = nil;
         REQ("fixture.root", [[NSFileManager defaultManager] createDirectoryAtPath:gRoot
             withIntermediateDirectories:YES attributes:nil error:&error] || error == nil);
+        REQ("fixture.nice-state", [VDTNiceStateDirectory() isEqual:[gRoot stringByAppendingString:@"/var/tmp/vedette-state/nice"]]);
+        REQ("fixture.resource-state", [VDTResourceStateDirectory() isEqual:[gRoot stringByAppendingString:@"/var/tmp/vedette-state/resource"]]);
         write_prefs(@{});
         check_pins();
         VDTProcessConfiguration *mixedOwner = owner_for(VDTConfigTypeExtension, @"com.mixed.ext", nil);

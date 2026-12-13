@@ -22,7 +22,6 @@ static NSString *VDTCheckSectionTitle(Class owner, NSString *identifier) {
 @interface VDTCheckDetailsController () {
     NSArray<PSSpecifier *> *_fieldRows;
     PSSpecifier *_summaryRow;
-    BOOL _ignoresNicePending;
     VDTNavChrome *_chrome;
 }
 - (BOOL)showsDiagnostics;
@@ -35,16 +34,12 @@ static NSString *VDTCheckSectionTitle(Class owner, NSString *identifier) {
 - (NSDictionary *)checkContext {
     id incoming = [self.specifier propertyForKey:@"vdtCheckContext"];
     if (![incoming isKindOfClass:NSDictionary.class]) return @{};
-    NSMutableDictionary *context = [incoming mutableCopy];
-    // Pending belongs to the primary view's transient retry display, not to a
-    // saved receipt. Do not mutate the presenting link's cached context.
-    if (_ignoresNicePending) context[@"nicePending"] = @NO;
-    return [context copy];
+    return [incoming copy];
 }
 - (NSArray<NSDictionary *> *)loadModels {
     NSDictionary *context = [self checkContext];
     BOOL pending = [context[@"nicePending"] boolValue];
-    return VDTReadCheckResultModels(context, pending,
+    return VDTReadCheckResultModels(context, pending, NULL,
         ^NSString *(NSString *key) { return VDTLoc(self.class, key); });
 }
 - (NSUInteger)selectedIndexForModels:(NSArray *)models {
@@ -56,13 +51,7 @@ static NSString *VDTCheckSectionTitle(Class owner, NSString *identifier) {
 }
 - (NSDictionary *)selectedModel:(NSArray *)models {
     NSUInteger index = [self selectedIndexForModels:models];
-    NSDictionary *model = index == NSNotFound ? nil : models[index];
-    if (model && index == 0 && [[self checkContext][@"nicePending"] boolValue]) {
-        NSMutableDictionary *busy = [model mutableCopy];
-        busy[@"compactBusy"] = @YES;
-        model = [busy copy];
-    }
-    return model;
+    return index == NSNotFound ? nil : models[index];
 }
 - (NSString *)checkSymbol {
     NSString *symbol = [self.specifier propertyForKey:@"vdtCheckSymbol"];
@@ -136,9 +125,6 @@ static NSString *VDTCheckSectionTitle(Class owner, NSString *identifier) {
     return _specifiers;
 }
 - (void)refreshDisplay {
-    // Read saved files only. Clearing this local presentation flag neither
-    // requests a retry nor changes the primary view's current pending state.
-    _ignoresNicePending = YES;
     NSArray *models = [self loadModels];
     if (!_specifiers) return;
     NSDictionary *model = [self selectedModel:models];

@@ -145,6 +145,8 @@ def without_ui_polish_icon(path, source):
 
 def without_ui_polish(path, source):
     """Inverse the exact UI polish hunks, or pass input lacking them onward."""
+    from receipt_delta import before_receipts
+    source = before_receipts(path, source)
     if path in ICON_PATHS:
         return without_ui_polish_icon(path, source)
     if path not in PATHS:

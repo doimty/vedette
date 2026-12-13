@@ -5,6 +5,7 @@ import subprocess
 import unittest
 
 import hashlib
+from receipt_delta import PINNED, before_receipts
 
 from ui_polish_delta import BASE, FIXTURE, ICON_PATHS, ICON_SHA256, PATHS, baseline, reviewed_regions, without_ui_polish
 
@@ -33,11 +34,13 @@ class UIPolishDelta(unittest.TestCase):
         self.assertEqual(without_ui_polish('Common.h', b'x'), b'x')
 
     def test_unknown_bytes_rejected(self):
-        for path in sorted(PATHS):
+        for path in sorted(PATHS | PINNED.keys()):
             actual = (ROOT / path).read_bytes()
             with self.subTest(path=path):
+                before_receipts(path, actual, strict=True)
                 with self.assertRaises(AssertionError):
-                    without_ui_polish(path, actual + b'\nunreviewed-ui-polish-edit\n')
+                    changed = before_receipts(path, actual + b'\nunreviewed-ui-polish-edit\n', strict=True)
+                    without_ui_polish(path, changed)
 
     def test_fixture_is_a_forward_diff(self):
         fixture = (ROOT / FIXTURE).read_bytes()
@@ -46,9 +49,9 @@ class UIPolishDelta(unittest.TestCase):
         self.assertIn(b'diff --git a/vedetteprefs/', fixture)
         for path, current in reviewed_regions().items():
             with self.subTest(path=path):
-                # Forward direction: every reviewed new region is in the live source.
+                actual = before_receipts(path, (ROOT / path).read_bytes(), strict=True)
                 for _, new in current:
-                    self.assertEqual((ROOT / path).read_bytes().count(new), 1)
+                    self.assertEqual(actual.count(new), 1)
 
     def test_new_icon_bytes_pinned_and_invert_to_base(self):
         changed = subprocess.check_output(['git', 'diff', '--name-only', BASE, '--', 'vedetteprefs/Resources/'],

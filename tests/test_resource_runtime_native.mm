@@ -129,6 +129,7 @@ int main(void) {
         NSString *parent = @(getenv("VDT_RESOURCE_RUNTIME_TEST_ROOT") ?: "/tmp");
         char *directory = strdup([parent stringByAppendingPathComponent:@"runtime.XXXXXX"].fileSystemRepresentation);
         assert(directory && mkdtemp(directory)); testRoot=@(directory); free(directory);
+        if (![VDTResourceStateDirectory() isEqual:[testRoot stringByAppendingString:@"/var/tmp/vedette-state/resource"]]) abort();
         assert([NSFileManager.defaultManager createDirectoryAtPath:[testRoot stringByAppendingString:@"/var/tmp"]
             withIntermediateDirectories:YES attributes:nil error:nil]);
         NSDictionary *t=target(); VDTMemoryRule m=memory(64,128), changed=memory(96,192);

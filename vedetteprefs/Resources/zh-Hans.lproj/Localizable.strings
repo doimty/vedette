@@ -421,7 +421,7 @@
 
 "Writer has not loaded these settings" = "写入端尚未加载这些设置";
 "No response from the writer" = "写入端无响应";
-"Settings not loaded" = "写入端未收到规则";
+"Settings not loaded" = "设置尚未加载";
 "No response" = "无响应";
 "The background writer (runningboardd) last published a result for older saved settings, so this rule has not been applied yet. Tap Check / retry nice to ask it to reload." = "后台写入端（runningboardd）最近发布的结果仍基于旧设置，这条规则尚未生效。点「检查 / 重试 nice」可让它重新加载。";
 "No new result arrived after this change. The background writer may not have received it; earlier readbacks are not a confirmation." = "更改后没有收到新的结果，后台写入端可能没有收到这次更改；之前的读回不能作为确认。";

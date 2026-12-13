@@ -22,6 +22,7 @@
 #import "VDTActionListController.h"
 #import "VDTNicePreferences.h"
 #import "VDTCheckResultsPreferences.h"
+#import "VDTJetsamBandTitle.h"
 #import "VDTExtensionListController.h"
 #import <CoreFoundation/CoreFoundation.h>
 #import <QuartzCore/QuartzCore.h>
@@ -258,7 +259,7 @@ VDT_STYLED_TABLE_HOOKS(VDTRuleHelpController)
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    [_checkResults refreshDisplay];
+    [self vdtRefreshCheckResults];
     // The Advanced sub-page may have changed the summary shown on its link.
     if (_advancedLinkSpecifier && [_specifiers containsObject:_advancedLinkSpecifier])
         [self reloadSpecifier:_advancedLinkSpecifier animated:NO];
@@ -485,8 +486,7 @@ static UITextField *VDTFindTextField(UIView *view) {
     if (!_checkResults) _checkResults = [[VDTCheckResultsPreferences alloc] initWithOwner:self];
     return [_checkResults specifiers];
 }
-- (void)vdtMarkNiceCheckPending { [_checkResults markNicePending]; }
-- (void)vdtNiceCheckDidRefresh { [_checkResults niceResultDidChange]; }
+- (void)vdtMarkNiceCheckPendingSince:(NSTimeInterval)stamp { [_checkResults markNicePendingSince:stamp]; }
 - (void)vdtRefreshCheckResults { [_checkResults refreshDisplay]; }
 
 #pragma mark - Header
@@ -909,27 +909,6 @@ static int32_t VDTCurrentDarwinMajor(void) {
     release[sizeof(release) - 1] = 0;
     long major = strtol(release, NULL, 10);
     return major > 0 && major < INT32_MAX ? (int32_t)major : 0;
-}
-
-static NSString *VDTJetsamBandTitleKey(VDTJetsamNamedBand name) {
-    switch (name) {
-        case VDTJetsamNamedIdle: return @"Idle band";
-        case VDTJetsamNamedBackground: return @"Background band";
-        case VDTJetsamNamedMail: return @"Mail band";
-        case VDTJetsamNamedPhone: return @"Phone band";
-        case VDTJetsamNamedUISupport: return @"UI support band";
-        case VDTJetsamNamedForegroundSupport: return @"Foreground support band";
-        case VDTJetsamNamedForeground: return @"Foreground band";
-        case VDTJetsamNamedAudioAndAccessory: return @"Audio and accessory band";
-        case VDTJetsamNamedConductor: return @"Conductor band";
-        case VDTJetsamNamedDriverApple: return @"Apple driver band";
-        case VDTJetsamNamedHome: return @"Home band";
-        case VDTJetsamNamedExecutive: return @"Executive band";
-        case VDTJetsamNamedImportant: return @"Important band";
-        case VDTJetsamNamedCritical: return @"Critical band";
-        case VDTJetsamNamedMaximum: return @"Maximum band";
-        default: return nil;
-    }
 }
 
 - (void)vdtConfigureJetsamBandSlider:(PSSpecifier *)specifier {

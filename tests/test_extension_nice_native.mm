@@ -168,6 +168,8 @@ int main(void) {
     (void)&VDTFixtureCtor; // compiled production ctor; not injected/executed
     char root[] = "/tmp/vdt-extension-nice.XXXXXX";
     REQUIRE(mkdtemp(root)!=NULL); testRoot=@(root);
+    REQUIRE([VDTNiceStateDirectory() isEqual:[testRoot stringByAppendingString:@"/var/tmp/vedette-state/nice"]]);
+    REQUIRE([VDTResourceStateDirectory() isEqual:[testRoot stringByAppendingString:@"/var/tmp/vedette-state/resource"]]);
     NSFileManager *fm=NSFileManager.defaultManager;
     REQUIRE([fm createDirectoryAtPath:VDTTestJbroot(@"/var/tmp") withIntermediateDirectories:YES attributes:nil error:nil]);
     REQUIRE([fm createDirectoryAtPath:VDTTestJbroot(@"/var/mobile/Library/Preferences") withIntermediateDirectories:YES attributes:nil error:nil]);
@@ -204,7 +206,9 @@ int main(void) {
     REQUIRE([receipt(p)[@"inherited"] boolValue] && [receipt(p)[@"sourceIdentifier"] isEqual:hostID]);
     NSMutableDictionary *changedHost=[host mutableCopy]; changedHost[VDT_NICE_VALUE_KEY]=@11; changedHost[VDT_NICE_REVISION_KEY]=@"rev-b";
     NSDictionary *changed=preferences(disabledCPU,changedHost);
-    REQUIRE(receipt(changed)==nil); cycle(c,changed); REQUIRE(extensionNice()==11 && writes==2 && receipt(changed)!=nil);
+    REQUIRE([receipt(changed)[@"state"] isEqual:@"settings-not-loaded"]);
+    REQUIRE([VDTNiceMatchingStatus(extID,VDTConfigTypeExtension,changed)[@"state"] isEqual:@"settings-not-loaded"]);
+    cycle(c,changed); REQUIRE(extensionNice()==11 && writes==2 && [receipt(changed)[@"state"] isEqual:@"applied"]);
     p=preferences(niceRule(extID,@"extensionIdentifier",NO,@4),host); cycle(c,p);
     REQUIRE(extensionNice()==-1 && c->records.count==0 && ![receipt(p)[@"inherited"] boolValue]);
     for (id bad in @[@YES,@21,@1.5,@"junk",NSNull.null]) {
@@ -317,18 +321,16 @@ int main(void) {
     REQUIRE(extensionNice()==5 && writes==1 && cpuCalls==0 && cpuDispatches==0);
     int published=posts, resourcePublished=resourcePosts;
     reconcile_unreported_processes_sync();
-    REQUIRE(resourcePosts==resourcePublished+1);
-    // A reported PID is handled by the fast path and schedules exactly one
-    // trailing catch-up scan (no immediate duplicate full scan). Hold the
-    // trailing block so all three publications have explicit causes.
+    REQUIRE(resourcePublished>0 && resourcePosts==resourcePublished);
+    // Identical saved results suppress duplicate publications on both passes.
     deferAfter=YES; handle_reported_pid_sync(424242);
-    REQUIRE(resourcePosts==resourcePublished+2 && deferredTasks.count==1);
+    REQUIRE(resourcePosts==resourcePublished && deferredTasks.count==1);
     dispatch_block_t resourceTail=[deferredTasks[0] copy]; [deferredTasks removeObjectAtIndex:0]; resourceTail();
-    REQUIRE(resourcePosts==resourcePublished+3 && deferredTasks.count==0);
+    REQUIRE(resourcePosts==resourcePublished && deferredTasks.count==0);
     REQUIRE(writes==1 && cpuCalls==0 && posts==published);
-    niceRefreshCallback(NULL,NULL,NULL,NULL,NULL); REQUIRE(writes==1 && cpuCalls==0);
-    REQUIRE(resourcePosts==resourcePublished+3); // nice retry cannot republish resources
     deferAfter=NO;
+    niceRefreshCallback(NULL,NULL,NULL,NULL,NULL); REQUIRE(writes==1 && cpuCalls==0);
+    REQUIRE(resourcePosts==resourcePublished); // nice retry cannot republish resources
     REQUIRE(VDTNiceRemoveIndependentRule(extID,VDTConfigTypeExtension,&error)); reloadPrefsSync();
     REQUIRE(extensionNice()==-1 && cpuCalls==0);
     savePrefs(p); reloadPrefsSync(); REQUIRE(extensionNice()==5);

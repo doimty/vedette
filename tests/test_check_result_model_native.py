@@ -14,7 +14,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PREFS = ROOT / 'vedetteprefs'
-BASE = 'abb5f4cfe09573c8effa1964266051bbbbb267cb'
+BASE = 'ad627d5'
 MODEL = PREFS / 'VDTCheckResultModel.m'
 
 
@@ -30,7 +30,7 @@ def source_contracts():
     cell = (PREFS / 'VDTCheckResultCell.m').read_text()
     model = MODEL.read_text()
     insertion = '[rootSpecifiers addObjectsFromArray:[self vdtCheckResultSpecifiers]];'
-    assert owner.count(insertion) == 1 and owner.index(insertion) > owner.index('[rootSpecifiers addObject:jetsamBandSpec];')
+    assert owner.count(insertion) == 1 and owner.index(insertion) > owner.index('[rootSpecifiers addObjectsFromArray:[self vdtResourceRuleSpecifiers]];')
     assert 'vdtResourceReceiptText' not in owner
     assert 'Nice execution status' not in nice and 'Check / retry nice' not in nice
     assert adapter.count('VDTLoc(self.class, @"Check / retry nice")') == 1
@@ -40,17 +40,28 @@ def source_contracts():
     navigation_source_contracts()
     summary_source_contracts()
     assert '[refresh setButtonAction:' not in adapter
-    assert 'compactState' in cell and 'compactTone' in cell
+    assert 'compactState' in cell and 'VDTCheckToneForModel(model)' in cell
     for removed in ('checkSummary', 'checkTime', 'checkScope', 'model[@"state"]', 'model[@"summary"]'):
         assert removed not in cell, 'expanded result content returned: ' + removed
-    assert cell.count('[UILabel new]') == 2, 'compact row must contain only title and status'
+    assert cell.count('[UILabel new]') == 1 and 'VDTSummaryChipText(model, self.class)' in cell
     assert 'VDTCheckResultSpecifier(@{}, NO)' not in adapter
     assert 'VDTNiceMatchingStatusWithHost(' in reader and 'VDTResourceMatchingStatus(' in reader
     assert 'VDTCheckResultModels(' in reader
     assert 'cellClass' in cell and 'VDTCheckResultCell.class' in cell
-    assert 'label.numberOfLines = 0' in cell and 'adjustsFontForContentSizeCategory = YES' in cell
+    assert 'self.checkTitle.numberOfLines = 0' in cell and 'adjustsFontForContentSizeCategory = YES' in cell
     assert 'UIContentSizeCategoryIsAccessibilityCategory' in cell
-    assert 'setPendingStatusAndReload' in nice and 'vdtMarkNiceCheckPending' in nice and 'vdtNiceCheckDidRefresh' in nice
+    assert 'vdtMarkNiceCheckPendingSince:stamp' in nice and 'vdtRefreshCheckResults' in nice
+    pending = '- (void)vdtMarkNiceCheckPendingSince:(NSTimeInterval)stamp'
+    for header, implementation in (
+            (PREFS / 'VDTProcessConfiguration.h', owner),
+            (ROOT / 'tests/independent_rules_stubs/PreferencesHost.h',
+             (ROOT / 'tests/test_independent_rules_native.mm').read_text())):
+        assert pending + ';' in header.read_text() and pending + ' {' in implementation
+    assert '[_checkResults markNicePendingSince:stamp]' in function_source(owner, pending)
+    assert '- (void)markNicePendingSince:(NSTimeInterval)stamp;' in (PREFS / 'VDTCheckResultsPreferences.h').read_text()
+    assert '- (void)markNicePendingSince:(NSTimeInterval)stamp {' in adapter
+    observer = function_source(nice, '- (instancetype)initWithOwner:')
+    assert '[weakSelf refreshMatchingStatus];' in observer and 'dispatch_async' not in observer and 'Pending' not in observer
     assert 'notify_cancel(_resourceToken)' in adapter and '__weak VDTCheckResultsPreferences' in adapter
     for forbidden in ('notify_post(', 'memorystatus_control(', 'setpriority(', 'VDTResourceSetWriteEnabled', '_specifiers = nil'):
         assert forbidden not in adapter + model + reader, 'read-only display violated: ' + forbidden
@@ -70,9 +81,13 @@ def source_contracts():
         return text[start:end]
     assert cpu_rows(owner) == cpu_rows(previous), 'original CPU layout changed'
     old_nice = subprocess.check_output(['git', 'show', BASE + ':vedetteprefs/VDTNicePreferences.m'], cwd=ROOT).decode()
-    for prefix in ('- (void)requestRetry {', '- (void)setPreferenceValue:', '- (id)readPreferenceValue:',
-                   '- (void)saveValue:', '- (void)removeIndependentNiceRule'):
+    for prefix in ('- (void)setPreferenceValue:', '- (id)readPreferenceValue:'):
         assert function_source(nice, prefix) == function_source(old_nice, prefix), 'nice action changed'
+    for prefix, request in (('- (void)requestRetry {', 'notify_post(VDT_NICE_RETRY_NOTIFICATION)'),
+                            ('- (void)saveValue:', 'VDTNiceSavePreference('),
+                            ('- (void)removeIndependentNiceRule', 'VDTNiceRemoveIndependentRule(')):
+        body = function_source(nice, prefix)
+        assert body.index('VDTNiceLastReceiptStamp()') < body.index(request) < body.index('setPendingStatusAndReloadSince:stamp')
     en = read_strings(PREFS / 'Resources/en.lproj/Localizable.strings')
     zh = read_strings(PREFS / 'Resources/zh-Hans.lproj/Localizable.strings')
     required = set(re.findall(r'VDTCheckText\(localize,\s*@"([^"\n]+)"', model))
@@ -113,7 +128,9 @@ def mutants(source):
         ('summary-confirmed-as-partial', 'VDTCheckText(localize, @"Confirmed (%@/%@)")',
          'VDTCheckText(localize, @"Partly confirmed (%@/%@)")', 'summary-all-confirmed'),
         ('summary-ignore-row-batch', ' || ![batch isEqual:rowBatch]', '', 'summary-stale-row'),
-        ('summary-ignore-latest-batch', ' || ![batch isEqual:latest[@"batch"]]', '', 'summary-stale-latest'),
+        ('summary-force-latest-batch', '([batch isEqual:latest[@"batch"]] &&', '(![batch isEqual:latest[@"batch"]] ||', 'summary-other-batch'),
+        ('summary-ignore-enumeration', '![summary[@"enumerationComplete"] isEqual:latest[@"enumerationComplete"]]',
+         'NO', 'summary-enumeration-disagrees'),
         ('drop-local-pending', 'else if (localPending) compactState = @"Checking…";',
          'else if (localPending) compactState = @"Confirmed";', 'nice-local-pending'),
         ('diagnostic-target-expands', 'memory ? VDTCheckRawPair(executionTarget) : VDTCheckNumber(executionTarget)',

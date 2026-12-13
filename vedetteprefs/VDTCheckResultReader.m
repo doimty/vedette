@@ -57,7 +57,8 @@ static NSDictionary *readerReceipt(NSDictionary *receipt, NSDictionary *prefs) {
     return [result copy];
 }
 NSArray<NSDictionary *> *VDTReadCheckResultModels(NSDictionary *context, BOOL nicePending,
-    VDTCheckLocalizer localize) {
+    BOOL *niceAnswered, VDTCheckLocalizer localize) {
+    if (niceAnswered) *niceAnswered = NO;
     if (![context isKindOfClass:NSDictionary.class]) return VDTCheckResultModels(nil, nil, nil, nil, nil, localize);
     id value = context[@"type"];
     const char *encoding = [value isKindOfClass:NSNumber.class] ? [value objCType] : NULL;
@@ -83,15 +84,22 @@ NSArray<NSDictionary *> *VDTReadCheckResultModels(NSDictionary *context, BOOL ni
         niceReceipt = VDTNiceMatchingStatusWithHost(identifier, type, host, prefs);
     } else niceRule = readerRule(nil, prefs, NO);
     niceReceipt = readerReceipt(niceReceipt, prefs);
-    // Pending timed out and nothing matches the current settings: the writer
-    // never answered this change. A matching or settings-not-loaded receipt wins.
-    if (!nicePending && !niceReceipt && [context[@"niceNoResponse"] isEqual:@YES])
-        niceReceipt = @{@"localNoResponse": @YES};
-    if (nicePending) {
-        // This is a transient local presentation flag, not a new observation.
-        // Keep the real old readback and check time instead of suppressing them.
+    NSNumber *before = context[@"niceRequestStamp"];
+    BOOL mismatch = [niceReceipt[@"state"] isEqual:@"settings-not-loaded"];
+    BOOL answered = [before isKindOfClass:NSNumber.class] && !mismatch &&
+        [niceReceipt[@"receiptStamp"] doubleValue] > before.doubleValue;
+    if (niceAnswered) *niceAnswered = answered;
+    // A disabled or absent rule may legitimately produce no row. Preserve
+    // explicit revision/cache errors and keep older observations as history.
+    BOOL timedOut = !nicePending && [context[@"niceNoResponse"] isEqual:@YES] &&
+        [niceRule[@"configurationValid"] boolValue] && [niceRule[@"present"] boolValue] &&
+        [niceRule[@"globallyEnabled"] boolValue] && [niceRule[@"requestedEnabled"] boolValue] &&
+        [niceRule[@"valid"] boolValue] && [niceRule[@"enabled"] boolValue] &&
+        !mismatch && ![niceReceipt[@"state"] isEqual:@"receipt-unavailable"];
+    if (!answered && (nicePending || timedOut)) {
         NSMutableDictionary *pending = [niceReceipt mutableCopy] ?: [NSMutableDictionary dictionary];
-        pending[@"localPending"] = @YES;
+        if (nicePending) pending[@"localPending"] = @YES;
+        else pending[@"localNoResponse"] = @YES;
         niceReceipt = [pending copy];
     }
     NSDictionary *resourceReceipt = readerReceipt(VDTResourceMatchingStatus(identifier, type, prefs), prefs);

@@ -125,6 +125,7 @@ int main(void) {
     @autoreleasepool {
         if(geteuid()!=0) { fputs("SKIP: root needed for isolated test storage\n",stderr);return 77; }
         char dir[]="/tmp/vedette-springboard.XXXXXX";CHECK(mkdtemp(dir)!=NULL);TestRoot=@(dir);
+        CHECK([VDTNiceStateDirectory() isEqual:[TestRoot stringByAppendingString:@"/var/tmp/vedette-state/nice"]]);
         CHECK([NSFileManager.defaultManager createDirectoryAtPath:VDTTestJbroot(@"/var/tmp") withIntermediateDirectories:YES attributes:nil error:nil]);
         resetKernel();
         NSDictionary *niceOnly=preferences(rule(NO,YES,5));

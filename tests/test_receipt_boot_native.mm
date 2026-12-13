@@ -113,6 +113,7 @@ static void rejected(NSDictionary *prefs, const char *marker) {
 }
 static void readouts(NSDictionary *prefs, const char *marker) {
     NSDictionary *nice = readReceipt(NO, prefs), *resource = readReceipt(YES, prefs);
+    check(VDTNiceLastReceiptStamp() == 123 && [nice[@"receiptStamp"] isEqual:@123], "legacy-publish-time");
     check([nice[@"state"] isEqual:@"applied"] && [nice[@"observed"] isEqual:@5] &&
         [nice[@"checkedAt"] isEqual:@123] && [nice[@"appliedCount"] isEqual:@1], marker);
     check([resource[@"state"] isEqual:@"applied"] && [resource[@"memoryObserved"] isEqual:@[@256, @0, @512, @0]] &&
@@ -139,6 +140,8 @@ int main(void) {
         const char *root = getenv("VDT_RECEIPT_BOOT_TEST_ROOT");
         check(root && root[0] == '/', "requires-isolated-root");
         testRoot = [NSString stringWithUTF8String:root];
+        check([VDTNiceStateDirectory() isEqual:[testRoot stringByAppendingString:@"/var/tmp/vedette-state/nice"]] &&
+            [VDTResourceStateDirectory() isEqual:[testRoot stringByAppendingString:@"/var/tmp/vedette-state/resource"]], "isolated-state");
         check([NSFileManager.defaultManager createDirectoryAtPath:[testRoot stringByAppendingString:@"/var/tmp"]
             withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions: @0755} error:NULL], "isolated-parent");
         resetKernel();

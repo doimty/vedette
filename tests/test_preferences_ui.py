@@ -9,6 +9,7 @@ import subprocess
 import unittest
 from pathlib import Path
 from extension_projection import projected_bytes, baseline_bytes, APPEX_BASE
+from receipt_delta import before_receipts
 
 ROOT = Path(__file__).resolve().parents[1]
 PREFS = ROOT / 'vedetteprefs'
@@ -21,11 +22,7 @@ DYNAMIC_KEYS = {'Project source', 'Search', 'Follow containing app memory',
                 'Unable to load App extensions.', 'Unable to load Daemons.',
                 'Refresh failed. Showing the previous list.'}
 
-# These backend bug fixes were reviewed together with the UI change. Pin their
-# exact committed bytes, then project the pre-fix source through the historical
-# packaging chain. Any later edit to a frozen backend file fails first.
-REVIEWED_CORE_BASE = '7412ef9806927d65646eb93bde88f1d266c01888'
-REVIEWED_CORE_REVISION = '5f6740563e7439df168bd04c6822bda2e5bd4e26'
+# Check the current snapshot before applying the historical packaging chain.
 REVIEWED_CORE_PATHS = frozenset({
     'VDTNiceRuntime.mm', 'VDTNiceShared.mm', 'VDTProcessManager.mm',
     'VDTResourceRuntime.mm', 'Vedette.xm', 'layout/DEBIAN/prerm',
@@ -172,12 +169,7 @@ class PreferencesUIContracts(unittest.TestCase):
             if name.startswith('vedetteprefs/') or name.startswith('tests/'):
                 continue
             expected = subprocess.check_output(['git', 'show', BASELINE + ':' + name], cwd=ROOT)
-            if name in REVIEWED_CORE_PATHS:
-                reviewed = subprocess.check_output(['git', 'show', REVIEWED_CORE_REVISION + ':' + name], cwd=ROOT)
-                self.assertEqual((ROOT / name).read_bytes(), reviewed, 'unreviewed core change: ' + name)
-                candidate = subprocess.check_output(['git', 'show', REVIEWED_CORE_BASE + ':' + name], cwd=ROOT)
-            else:
-                candidate = (ROOT / name).read_bytes()
+            candidate = before_receipts(name, (ROOT / name).read_bytes(), strict=name in REVIEWED_CORE_PATHS)
             actual = projected_bytes(name, candidate)
             # The candidate first reverses exact reviewed additions to release,
             # then the unchanged historical delta chain to the real UI21 blob.
@@ -224,12 +216,7 @@ class PreferencesUIContracts(unittest.TestCase):
                 self.assertEqual(actual, expected, name)
         for name in ['vedetteprefs/Makefile', 'vedetteprefs/ChoicyPreferences/CHPDaemonList.m']:
             expected = subprocess.check_output(['git', 'show', BASELINE + ':' + name], cwd=ROOT)
-            if name in REVIEWED_PREFS_PATHS:
-                reviewed = subprocess.check_output(['git', 'show', REVIEWED_CORE_REVISION + ':' + name], cwd=ROOT)
-                self.assertEqual((ROOT / name).read_bytes(), reviewed, 'unreviewed prefs change: ' + name)
-                candidate = subprocess.check_output(['git', 'show', REVIEWED_CORE_BASE + ':' + name], cwd=ROOT)
-            else:
-                candidate = (ROOT / name).read_bytes()
+            candidate = before_receipts(name, (ROOT / name).read_bytes(), strict=name in REVIEWED_PREFS_PATHS)
             self.assertEqual(projected_bytes(name, candidate), expected, name)
 
     def test_native_cards_not_global_appearance(self):

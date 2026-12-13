@@ -48,6 +48,11 @@ def adapter_contracts(source):
     assert '_specifiers =' not in reload and 'reloadSpecifiers' not in reload
     refresh = function_source(source, '- (void)refreshDisplay {')
     assert '[self reloadModels];' in refresh and 'requestRetry' not in refresh
+    assert '_nicePending' not in refresh and '_niceRequestStamp' not in refresh and '_pendingGeneration' not in refresh
+    assert 'context[@"niceRequestStamp"] = _niceRequestStamp;' in context
+    assert 'VDTReadCheckResultModels(context, _nicePending, &answered,' in reload
+    assert 'if (answered) {' in reload and reload.index('if (answered) {') < reload.index('_nicePending = NO;')
+    assert '_niceRequestStamp = nil;' in reload
     assert 'requestRetry' not in reload
     retry = function_source(source, '- (void)requestNiceRetry {')
     assert '[[_owner vdtNicePreferences] requestRetry]' in retry
@@ -62,23 +67,24 @@ def cell_contracts(source):
     assert 'self.selectionStyle = UITableViewCellSelectionStyleDefault;' in source
     assert 'self.accessoryType = UITableViewCellAccessoryDisclosureIndicator;' in source
     assert 'UITableViewCellSelectionStyleNone' not in source
-    assert source.count('[UILabel new]') == 2, 'primary rows contain title and compact status only'
+    assert source.count('[UILabel new]') == 1 and '[[VDTChipView alloc] initWithLarge:NO]' in source
     for forbidden in ('checkSummary', 'checkTime', 'checkScope', 'model[@"state"]',
                       'model[@"summary"]', 'model[@"diagnosticFields"]', 'model[@"coreFields"]'):
         assert forbidden not in source, 'expanded primary row: ' + forbidden
     update = function_source(source, '- (void)updateCheck:')
-    for required in ('model[@"title"]', 'model[@"compactState"]', 'model[@"compactTone"]',
+    for required in ('model[@"title"]', 'model[@"compactState"]', 'VDTSummaryChipText(model, self.class)',
+                     '[self.chip setText:chipText tone:VDTCheckToneForModel(model)', 'model[@"compactBusy"]',
                      'self.isAccessibilityElement = YES;',
                      'self.accessibilityLabel = self.checkTitle.text;',
-                     'self.accessibilityValue = self.checkState.text;',
+                     'self.accessibilityValue =', 'chipText, state]',
                      'self.accessibilityHint = VDTLoc(self.class, @"Check details");',
                      'self.accessibilityTraits = UIAccessibilityTraitButton;'):
         assert required in update, 'missing accessible native link: ' + required
-    for required in ('label.numberOfLines = 0;', 'label.adjustsFontForContentSizeCategory = YES;',
-                     'preferredFontForTextStyle:UIFontTextStyleBody',
+    for required in ('self.checkTitle.numberOfLines = 0;', 'self.checkTitle.adjustsFontForContentSizeCategory = YES;',
+                     'VDTFont(VDTTextRowTitle)',
                      'UIContentSizeCategoryIsAccessibilityCategory', 'UILayoutConstraintAxisVertical',
                      'self.contentView.layoutMarginsGuide', 'margins.leadingAnchor', 'margins.trailingAnchor',
-                     'effectiveUserInterfaceLayoutDirection', 'NSTextAlignmentNatural',
+                     'directionalLayoutMargins.leading', 'directionalLayoutMargins.trailing', 'needed > available',
                      'systemLayoutSizeFittingSize:', 'self.contentView.bounds.size.width'):
         assert required in source, 'native sizing/RTL behavior missing: ' + required
 
@@ -92,47 +98,43 @@ def details_contracts(source):
     assert 'return 0;' not in selected, 'invalid index must not open nice instead'
     rows = function_source(source, '- (NSArray *)specifiers {')
     assert 'NSUInteger index = [self selectedIndexForModels:models];' in rows
-    assert 'index == NSNotFound ? nil : models[index]' in rows
-    assert 'VDTCheckPresentationSections(model, NO)' in rows
+    model = function_source(source, '- (NSDictionary *)selectedModel:')
+    assert 'NSUInteger index = [self selectedIndexForModels:models];' in model
+    assert 'return index == NSNotFound ? nil : models[index];' in model
+    assert '[self selectedModel:models]' in rows
+    assert 'if (![self showsDiagnostics])' in rows and 'VDTCheckSummarySpecifier(model, [self checkSymbol])' in rows
+    assert 'VDTCheckPresentationSections(model, YES)' in rows
     assert 'for (NSDictionary *field in section[@"fields"])' in rows
     assert 'first = 0' not in rows and 'models.count;' not in rows, 'details must not fan out to all mechanisms'
     assert 'VDTCheckSectionTitle(self.class, sectionID)' in rows and 'cell:PSGroupCell' in rows
     nav = function_source(source, '- (void)viewDidLoad {')
-    assert 'UIBarButtonSystemItemRefresh' in nav and '@selector(refreshDisplay)' in nav
-    assert 'refresh.accessibilityLabel = VDTLoc(self.class, @"Refresh display");' in nav
-    assert 'VDTLoc(self.class, @"Edit")' in nav and '@selector(editSettings)' in nav
-    assert 'edit.accessibilityLabel = VDTLoc(self.class, @"Edit settings");' in nav
-    assert 'self.navigationItem.rightBarButtonItems = @[edit, refresh];' in nav
-    edit = function_source(source, '- (void)editSettings {')
-    assert '[self.navigationController popViewControllerAnimated:YES];' in edit
+    assert 'self.navigationItem.rightBarButtonItem = [VDTCircleButton barItemWithSymbol:@"arrow.clockwise"' in nav
+    assert 'accessibilityLabel:VDTLoc(self.class, @"Refresh display")' in nav and '@selector(refreshDisplay)' in nav
+    assert '@selector(editSettings)' not in nav
     # The saved result screen is deliberately short: three values, no debug pages.
     assert 'VDTCheckDiagnosticsController' not in rows and 'Diagnostic details' not in rows
     assert 'PSLinkCell' not in rows
     assert '[row setProperty:field[@"id"] forKey:@"vdtCheckFieldID"];' in rows
     assert 'if (!_specifiers)' in rows and '_fieldRows = [fields copy]; _specifiers = [rows copy];' in rows
-    assert 'Historical receipt, not live monitoring. Refresh only reloads saved results.' in rows
     load = function_source(source, '- (NSArray<NSDictionary *> *)loadModels {')
     assert 'VDTReadCheckResultModels(context, pending,' in load and '[self checkContext]' in load
     context = function_source(source, '- (NSDictionary *)checkContext {')
     assert '[self.specifier propertyForKey:@"vdtCheckContext"]' in context
-    assert '[incoming mutableCopy]' in context and 'return [context copy];' in context
-    assert 'if (_ignoresNicePending) context[@"nicePending"] = @NO;' in context
+    assert 'return [incoming copy];' in context and 'BOOL pending = [context[@"nicePending"] boolValue];' in load
     assert '[self.specifier setProperty:' not in source, 'refresh must not mutate the root pending snapshot'
     refresh = function_source(source, '- (void)refreshDisplay {')
-    assert refresh.index('_ignoresNicePending = YES;') < refresh.index('[self loadModels]')
-    assert 'NSUInteger index = [self selectedIndexForModels:models];' in refresh
-    assert 'index == NSNotFound ? nil : models[index]' in refresh
-    for required in ('VDTCheckPresentationFields(model, NO)',
+    assert '[self loadModels]' in refresh and '[self selectedModel:models]' in refresh
+    for required in ('VDTCheckPresentationFields(model, YES)', '[_summaryRow setProperty:[model copy]',
+                     '[self reloadSpecifier:_summaryRow animated:NO]',
                      'for (PSSpecifier *row in _fieldRows)', 'propertyForKey:@"vdtCheckFieldID"',
-                     '[field[@"id"] isEqual:identifier]', 'VDTLoc(self.class, @"Not recorded")',
+                     '[field[@"id"] isEqual:identifier]', '@"value": VDTLoc(self.class, @"Not recorded")',
                      '[row setProperty:updated forKey:@"vdtCheckField"]', '[self reloadSpecifier:row animated:NO]'):
         assert required in refresh, 'cached field refresh missing: ' + required
     for forbidden in ('_specifiers =', '_fieldRows =', 'VDTCheckFieldSpecifier(', 'reloadSpecifiers', 'reloadData', 'requestRetry'):
         assert forbidden not in refresh, 'refresh must preserve specifier objects and remain read-only: ' + forbidden
     assert 'return UITableViewAutomaticDimension;' in source
-    assert 'return [super tableView:tableView heightForRowAtIndexPath:indexPath];' in source
-    assert 'VDTStyleTable(self.table)' in source and 'VDTStyleCell(cell)' in source
-    assert 'UIBarButtonSystemItemRefresh' in source and '@"Refresh display"' in source
+    assert '[super tableView:tableView heightForRowAtIndexPath:indexPath];' in source
+    assert 'VDTStyleTable(self.table)' in source and 'VDTStyleGroupedCell(cell, tableView, indexPath)' in source
     assert '[self refreshDisplay];' in function_source(source, '- (void)viewWillAppear:')
 
 
@@ -141,9 +143,16 @@ def read_only_contracts(adapter, cell, details):
     for forbidden in ('notify_post(', 'memorystatus_control(', 'setpriority(', 'writeToFile:',
                       'CFNotificationCenterPostNotification', 'VDTResourceSetWriteEnabled',
                       'VDTResourceSave', 'setValueForProcess', '_specifiers = nil',
-                      'scheduledTimer', 'NSTimer', 'dispatch_source_create', 'dispatch_after',
+                      'scheduledTimer', 'NSTimer', 'dispatch_source_create',
                       'NSURLSession'):
         assert forbidden not in sources, 'read-only navigation violated: ' + forbidden
+    timeout = function_source(adapter, '- (void)markNicePendingSince:')
+    assert sources.count('dispatch_after') == 1
+    for required in ('NSUInteger generation = ++_pendingGeneration;', '__weak VDTCheckResultsPreferences *weakSelf = self;',
+                     'dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)), dispatch_get_main_queue()',
+                     'generation != strongSelf->_pendingGeneration || !strongSelf->_nicePending) return;',
+                     'strongSelf->_nicePending = NO;', '[strongSelf reloadModels];'):
+        assert required in timeout, 'unguarded nice timeout: ' + required
     assert adapter.count('notify_register_dispatch(') == 1, 'keep only the existing saved-status observer'
     assert 'notify_cancel(_resourceToken)' in adapter and '__weak VDTCheckResultsPreferences' in adapter
     assert 'notify_register' not in cell + details, 'no new detail polling/observers'
@@ -157,6 +166,14 @@ def source_contracts():
     cell_contracts(cell)
     details_contracts(details)
     read_only_contracts(adapter, cell, details)
+    summary = (PREFS / 'VDTCheckSummaryCell.m').read_text(encoding='utf-8')
+    chip = function_source(summary, 'NSString *VDTSummaryChipText(')
+    assert chip.index('VDTCheckToneForModel(model) == VDTToneWarning') < chip.index('model[@"chipValue"]')
+    assert 'model[@"compactPending"]' in chip and 'VDTLoc(owner, @"Restore recorded value")' in chip
+    assert 'VDTSummaryBandKey([model[@"sourceDarwinMajor"] intValue]' in chip
+    assert 'VDTJetsamSelectableBands(major,' in summary and 'VDTJetsamBandTitleKey(names[i])' in summary
+    assert 'VDTSummaryChipText(model, self.class)' in summary and 'model[@"compactState"]' in summary
+    assert 'Historical receipt, not live monitoring. Refresh only reloads saved results.' in summary
 
 
 class CheckResultNavigationContracts(unittest.TestCase):
@@ -182,8 +199,8 @@ class CheckResultNavigationContracts(unittest.TestCase):
     def test_stale_link_context_is_rejected(self):
         self.reject_mutation(self.adapter, '[row setProperty:context forKey:@"vdtCheckContext"];', '', adapter_contracts)
 
-    def test_edit_entry_must_return_to_editor(self):
-        self.reject_mutation(self.details, '[self.navigationController popViewControllerAnimated:YES];', '', details_contracts)
+    def test_refresh_must_remain_read_only(self):
+        self.reject_mutation(self.details, '@selector(refreshDisplay)', '@selector(editSettings)', details_contracts)
 
     def test_missing_selected_index_is_rejected(self):
         self.reject_mutation(self.adapter, '[row setProperty:@(index) forKey:@"vdtCheckIndex"];', '', adapter_contracts)
@@ -207,31 +224,38 @@ class CheckResultNavigationContracts(unittest.TestCase):
         self.reject_mutation(self.details, 'return NSNotFound;', 'return 0;', details_contracts)
 
     def test_debug_diagnostics_link_is_rejected(self):
-        self.reject_mutation(self.details, 'VDTCheckPresentationFields(model, NO)', 'VDTCheckPresentationFields(model, YES)',
+        self.reject_mutation(self.details, 'VDTCheckSummarySpecifier(model, [self checkSymbol])', 'PSLinkCell',
                              details_contracts)
 
-    def test_permanently_pending_details_are_rejected(self):
-        self.reject_mutation(self.details, 'if (_ignoresNicePending) context[@"nicePending"] = @NO;', '', details_contracts)
+    def test_lost_pending_details_are_rejected(self):
+        self.reject_mutation(self.details, 'BOOL pending = [context[@"nicePending"] boolValue];', 'BOOL pending = NO;', details_contracts)
 
     def test_table_rebuild_is_rejected(self):
-        self.reject_mutation(self.details, '_ignoresNicePending = YES;', '_ignoresNicePending = YES; [self reloadSpecifiers];',
+        self.reject_mutation(self.details, 'if (!_specifiers) return;', '[self reloadSpecifiers];',
                              details_contracts)
 
     def test_naked_specifier_reset_is_rejected(self):
-        self.reject_mutation(self.details, '_ignoresNicePending = YES;', '_ignoresNicePending = YES; _specifiers = nil;', details_contracts)
+        self.reject_mutation(self.details, 'if (!_specifiers) return;', '_specifiers = nil;', details_contracts)
 
     def test_missing_field_keeps_stale_evidence_is_rejected(self):
-        self.reject_mutation(self.details, 'VDTLoc(self.class, @"Not recorded")', 'previous[@"value"]', details_contracts)
+        self.reject_mutation(self.details, '@"value": VDTLoc(self.class, @"Not recorded")', '@"value": previous[@"value"]', details_contracts)
 
     def test_refresh_triggering_retry_is_rejected(self):
-        self.reject_mutation(self.adapter, '_nicePending = NO;', '_nicePending = NO; [[_owner vdtNicePreferences] requestRetry];', adapter_contracts)
+        self.reject_mutation(self.adapter, '- (void)refreshDisplay {', '- (void)refreshDisplay { [self requestRetry];', adapter_contracts)
+
+    def test_refresh_cancelling_timeout_is_rejected(self):
+        self.reject_mutation(self.adapter, '- (void)refreshDisplay {', '- (void)refreshDisplay { _nicePending = NO;', adapter_contracts)
+
+    def test_additional_timeout_is_rejected(self):
+        self.reject_mutation(self.adapter, '++_pendingGeneration;', '++_pendingGeneration; dispatch_after();',
+                             lambda source: read_only_contracts(source, self.cell, self.details))
 
     def test_resource_write_is_rejected(self):
-        self.reject_mutation(self.details, '_ignoresNicePending = YES;', '_ignoresNicePending = YES; VDTResourceSetWriteEnabled(YES);',
+        self.reject_mutation(self.details, 'if (!_specifiers) return;', 'VDTResourceSetWriteEnabled(YES);',
                              lambda source: read_only_contracts(self.adapter, self.cell, source))
 
     def test_new_detail_observer_is_rejected(self):
-        self.reject_mutation(self.details, '_ignoresNicePending = YES;', '_ignoresNicePending = YES; notify_register_dispatch();',
+        self.reject_mutation(self.details, 'if (!_specifiers) return;', 'notify_register_dispatch();',
                              lambda source: read_only_contracts(self.adapter, self.cell, source))
 
 

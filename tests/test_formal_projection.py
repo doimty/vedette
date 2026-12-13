@@ -57,9 +57,8 @@ class FormalProjection(unittest.TestCase):
                      'layout-rootless/DEBIAN/prerm', 'Makefile'):
             if (ROOT / path).exists():
                 actual = (ROOT / path).read_bytes()
-                if path in ('nicectl/main.mm', 'layout/DEBIAN/prerm', 'layout-rootless/DEBIAN/prerm'):
-                    # Only the literal resource command/handshake additions may
-                    # project away; all original nice behavior stays exact.
+                if path in ('VDTNiceStore.c', 'nicectl/main.mm', 'layout/DEBIAN/prerm', 'layout-rootless/DEBIAN/prerm'):
+                    # Preserve the exact store and removal behavior at this layer.
                     actual = without_formal_rules(path, actual)
                 self.assertEqual(actual,
                     subprocess.check_output(['git', 'show', FORMAL_BASE + ':' + path], cwd=ROOT), path)

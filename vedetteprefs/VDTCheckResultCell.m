@@ -119,11 +119,13 @@ PSSpecifier *VDTCheckResultSpecifier(NSDictionary *model) {
     self.tile.image = VDTTile(symbol.length ? symbol : @"checkmark.seal", VDTToneAccent, VDTTileSide);
     self.checkTitle.text = [model[@"title"] isKindOfClass:NSString.class] ? model[@"title"] : @"";
     NSString *state = [model[@"compactState"] isKindOfClass:NSString.class] ? model[@"compactState"] : @"";
-    [self.chip setText:state tone:VDTCheckToneForModel(model) dot:YES busy:[model[@"compactBusy"] boolValue]];
+    NSString *chipText = VDTSummaryChipText(model, self.class);
+    [self.chip setText:chipText tone:VDTCheckToneForModel(model) dot:YES busy:[model[@"compactBusy"] boolValue]];
     [self updateHeadingLayout];
     self.isAccessibilityElement = YES;
     self.accessibilityLabel = self.checkTitle.text;
-    self.accessibilityValue = state;
+    self.accessibilityValue = state.length && ![chipText isEqual:state]
+        ? [NSString stringWithFormat:@"%@, %@", chipText, state] : chipText;
     self.accessibilityHint = VDTLoc(self.class, @"Check details");
     self.accessibilityTraits = UIAccessibilityTraitButton;
 }
