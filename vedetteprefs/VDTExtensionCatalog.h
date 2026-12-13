@@ -8,14 +8,20 @@
 - (void)extensionCatalogDidUpdate:(VDTExtensionCatalog *)catalog;
 @end
 
-/* Process-local metadata only. All API/state/observers are main-thread confined.
- * Records and their string values are immutable; no controller, proxy or PID is
- * retained in the snapshot. Settings restart still requires its first scan.
+/* All API/state/observers are main-thread confined. Records and their string
+ * values are immutable; no controller, proxy or PID is retained in the snapshot.
+ * The last successful snapshot is also kept on disk in its own file
+ * (VDTListDiskCache, extensions.plist): the first load of a Settings process
+ * shows it at once and rescans only when its fingerprint differs. Refresh,
+ * LaunchServices events and the bounded fallback always rescan.
+ * loaded is YES as soon as a snapshot is shown, including a disk snapshot that
+ * is still being revalidated.
  */
 @interface VDTExtensionCatalog : NSObject {
     VDTListCatalogState _state;
     NSHashTable *_observers;
     NSArray<NSDictionary<NSString *, NSString *> *> *_records;
+    BOOL _forceRescan;
 }
 @property (nonatomic, readonly) BOOL loaded;
 @property (nonatomic, readonly) BOOL loading;

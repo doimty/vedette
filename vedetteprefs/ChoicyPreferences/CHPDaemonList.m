@@ -22,6 +22,7 @@
 #import "CHPDaemonInfo.h"
 #import "../../Common.h"
 #import "../../VDTSpringBoardIdentity.h"
+#import "../VDTListDiskCache.h"
 
 #import <dirent.h>
 #import <errno.h>
@@ -31,31 +32,12 @@
 // Persistent daemon catalogue. A full scan walks every LaunchDaemons plist,
 // recursively enumerates /System/Library/(Private)Frameworks for .xpc bundles
 // and lists /usr/{libexec,bin,sbin}: seconds on device, and paid again on
-// every cold Settings launch. The result is cached under the mobile user's
-// Caches together with a cheap fingerprint of its sources; a matching
-// fingerprint skips the scan entirely. Pull to refresh always rescans.
+// every cold Settings launch. The result is cached in its own file,
+// Caches/com.doimty.vedette/lists/daemons.plist (VDTListDiskCache), together
+// with a cheap fingerprint of its sources; a matching fingerprint skips the
+// scan entirely. Pull to refresh always rescans. The pre-lists cache
+// (com.doimty.vedette/daemon-list.plist) is never read.
 #define VDT_DAEMON_CACHE_SCHEMA 2
-#define VDT_DAEMON_CACHE_LIMIT (8 * 1024 * 1024)
-
-static NSString *VDTDaemonCachePath(void) {
-    NSString *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
-    return caches.length ? [caches stringByAppendingPathComponent:@"com.doimty.vedette/daemon-list.plist"] : nil;
-}
-
-// RootHide renames its .jbroot-<hex> directory on every re-jailbreak after a
-// hard reboot (a userspace reboot keeps it). The cache records the jbroot it
-// was written under so a read can follow the rename instead of rescanning.
-// Trailing slashes are dropped; "/" stays "/".
-static NSString *VDTNormalizedJBRoot(id root) {
-    if (![root isKindOfClass:NSString.class]) return nil;
-    NSString *path = root;
-    while (path.length > 1 && [path hasSuffix:@"/"]) path = [path substringToIndex:path.length - 1];
-    return path;
-}
-
-static NSString *VDTCurrentJBRoot(void) {
-    return VDTNormalizedJBRoot(VDT_JBROOT_PATH("/"));
-}
 
 // OS build (covers the sealed system volume) plus inode/mtime of every
 // directory the scan lists (adding or removing an entry bumps its mtime) and
@@ -110,130 +92,20 @@ static NSArray<VDTDaemonInfo *> *VDTDaemonInfosFromRecords(id records) {
     return [infos copy];
 }
 
-typedef NSString *(^VDTPathRewriter)(NSString *string);
-
-static BOOL VDTIsRootHideJBRootName(NSString *name) {
-    return name.length > 8 && [name hasPrefix:@".jbroot-"];
-}
-
-// nil when there is nothing to move or the move cannot be expressed safely;
-// the caller then keeps the plain fingerprint comparison (and so a rescan).
-static VDTPathRewriter VDTMakeJBRootRewriter(id cachedRoot, NSString *currentRoot) {
-    NSString *oldRoot = VDTNormalizedJBRoot(cachedRoot), *newRoot = VDTNormalizedJBRoot(currentRoot);
-    if (!oldRoot.length || [oldRoot isEqualToString:@"/"]) return nil;
-    if (!newRoot.length || [newRoot isEqualToString:@"/"]) return nil;
-    if ([oldRoot isEqualToString:newRoot]) return nil;
-    NSString *oldName = oldRoot.lastPathComponent, *newName = newRoot.lastPathComponent;
-    if (VDTIsRootHideJBRootName(oldName) && VDTIsRootHideJBRootName(newName)) {
-        // Swap only the .jbroot-<hex> path component, wherever it sits, so both
-        // the /private/var/... and /var/... spellings follow. '|' ends a path in
-        // the fingerprint's "path|inode|mtime" entries.
-        NSString *pattern = [NSString stringWithFormat:@"(?<=/)%@(?=/|\\||\\z)",
-            [NSRegularExpression escapedPatternForString:oldName]];
-        NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:pattern options:0 error:nil];
-        if (!regex) return nil;
-        NSString *replacement = [NSRegularExpression escapedTemplateForString:newName];
-        return ^NSString *(NSString *string) {
-            if ([string rangeOfString:oldName].location == NSNotFound) return string;
-            return [regex stringByReplacingMatchesInString:string options:0
-                range:NSMakeRange(0, string.length) withTemplate:replacement];
-        };
-    }
-    // Any other layout: replace the whole old prefix, on a component boundary.
-    return ^NSString *(NSString *string) {
-        if (![string hasPrefix:oldRoot]) return string;
-        if (string.length > oldRoot.length) {
-            unichar next = [string characterAtIndex:oldRoot.length];
-            if (next != '/' && next != '|') return string;
-        }
-        return [newRoot stringByAppendingString:[string substringFromIndex:oldRoot.length]];
-    };
-}
-
-// Rewrites every string in a property list: values, dictionary keys, array
-// items and plists nested inside NSData (kept in their original format).
-static id VDTRelocateObject(id object, VDTPathRewriter rewrite) {
-    if ([object isKindOfClass:NSString.class]) return rewrite(object);
-    if ([object isKindOfClass:NSArray.class]) {
-        NSMutableArray *array = [NSMutableArray arrayWithCapacity:[object count]];
-        for (id item in (NSArray *)object) [array addObject:VDTRelocateObject(item, rewrite)];
-        return [array copy];
-    }
-    if ([object isKindOfClass:NSDictionary.class]) {
-        NSMutableDictionary *dictionary = [NSMutableDictionary dictionaryWithCapacity:[object count]];
-        [(NSDictionary *)object enumerateKeysAndObjectsUsingBlock:^(id key, id value, BOOL *stop) {
-            (void)stop;
-            dictionary[(id<NSCopying>)VDTRelocateObject(key, rewrite)] = VDTRelocateObject(value, rewrite);
-        }];
-        return [dictionary copy];
-    }
-    if ([object isKindOfClass:NSData.class]) {
-        NSPropertyListFormat format = NSPropertyListBinaryFormat_v1_0;
-        id nested = [NSPropertyListSerialization propertyListWithData:object options:NSPropertyListImmutable
-            format:&format error:nil];
-        // Not a plist, or OpenStep (which cannot be written back): keep the bytes.
-        if (!nested || format == NSPropertyListOpenStepFormat) return object;
-        id relocated = VDTRelocateObject(nested, rewrite);
-        if ([relocated isEqual:nested]) return object;
-        NSData *data = [NSPropertyListSerialization dataWithPropertyList:relocated format:format options:0 error:nil];
-        return data ?: object;
-    }
-    return object;
-}
-
-// When the cache was written under another RootHide jbroot, every recorded
-// jbroot path (fingerprint and daemons) is moved to the current one before the
-// caller compares fingerprints; *relocated reports that it happened. Caches
-// without a "jbroot" key (written by older builds) are returned unchanged.
+// jbroot relocation happens in VDTListDiskCacheRead; *relocated reports it.
 static NSArray<VDTDaemonInfo *> *VDTReadDaemonCache(NSDictionary **fingerprint, BOOL *relocated) {
-    if (relocated) *relocated = NO;
-    NSString *path = VDTDaemonCachePath();
-    NSNumber *size = path ? [[NSFileManager defaultManager] attributesOfItemAtPath:path error:nil][NSFileSize] : nil;
-    if (!size || size.unsignedLongLongValue > VDT_DAEMON_CACHE_LIMIT) return nil;
-    NSData *data = [NSData dataWithContentsOfFile:path];
-    id plist = data ? [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable
-        format:NULL error:nil] : nil;
-    if (![plist isKindOfClass:NSDictionary.class] || ![plist[@"fingerprint"] isKindOfClass:NSDictionary.class]) return nil;
-    id cachedFingerprint = plist[@"fingerprint"], daemons = plist[@"daemons"];
-    BOOL moved = NO;
-    VDTPathRewriter rewrite = VDTMakeJBRootRewriter(plist[@"jbroot"], VDTCurrentJBRoot());
-    if (rewrite) {
-        cachedFingerprint = VDTRelocateObject(cachedFingerprint, rewrite);
-        daemons = VDTRelocateObject(daemons, rewrite);
-        moved = YES;
+    NSArray *infos = VDTDaemonInfosFromRecords(VDTListDiskCacheRead(VDTListDiskCacheDaemons, fingerprint, relocated));
+    if (!infos) {
+        if (fingerprint) *fingerprint = nil;
+        if (relocated) *relocated = NO;
     }
-    NSArray *infos = VDTDaemonInfosFromRecords(daemons);
-    if (infos && fingerprint) *fingerprint = cachedFingerprint;
-    if (infos && relocated) *relocated = moved;
     return infos;
 }
 
+// A failed write only costs the next cold launch a scan. VDTListDiskCache logs
+// it, records it in last-error.txt and retries it on the next request.
 static void VDTWriteDaemonCache(NSArray<VDTDaemonInfo *> *infos, NSDictionary *fingerprint) {
-    NSString *path = VDTDaemonCachePath();
-    if (!path || !fingerprint) return;
-    // A failed write only costs the next cold launch a scan, but say why.
-    NSError *error = nil;
-    NSString *directory = path.stringByDeletingLastPathComponent;
-    if (![[NSFileManager defaultManager] createDirectoryAtPath:directory
-            withIntermediateDirectories:YES attributes:nil error:&error]) {
-        NSLog(@"[Vedette] daemon cache: cannot create %@: %@", directory, error);
-        return;
-    }
-    NSMutableDictionary *cache = [NSMutableDictionary dictionary];
-    cache[@"fingerprint"] = fingerprint;
-    cache[@"daemons"] = VDTDaemonRecordsFromInfos(infos);
-    NSString *root = VDTCurrentJBRoot();
-    if (root.length) cache[@"jbroot"] = root;
-    error = nil;
-    NSData *data = [NSPropertyListSerialization dataWithPropertyList:cache
-        format:NSPropertyListBinaryFormat_v1_0 options:0 error:&error];
-    if (!data) {
-        NSLog(@"[Vedette] daemon cache: cannot serialize: %@", error);
-        return;
-    }
-    error = nil;
-    if (![data writeToFile:path options:NSDataWritingAtomic error:&error])
-        NSLog(@"[Vedette] daemon cache: cannot write %@: %@", path, error);
+    (void)VDTListDiskCacheWrite(VDTListDiskCacheDaemons, fingerprint, VDTDaemonRecordsFromInfos(infos));
 }
 
 // Missing optional sources are normal; IO errors are never successful empties.
@@ -292,6 +164,8 @@ static NSArray *VDTDaemonDirectory(NSString *path, BOOL optional) {
 - (void)updateDaemonListIfNeeded
 {
 	NSAssert(NSThread.isMainThread, @"Main only");
+	// A cache write that failed earlier is retried whenever the list is wanted.
+	VDTListDiskCacheRetryPendingWrite(VDTListDiskCacheDaemons);
 	// Preserve the original loaded gate: warm opens never re-enumerate daemons.
 	if (!VDTListCatalogEnsure(&_state, NSProcessInfo.processInfo.systemUptime, false)) return;
 	uint64_t generation = _state.activeGeneration;
