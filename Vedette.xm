@@ -66,7 +66,8 @@ static void forward_process_state(pid_t pid){
 
 static pid_t rb_process_pid(id process){
     static SEL selector;
-    if (!selector) selector = sel_registerName("rbs_pid");
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ selector = sel_registerName("rbs_pid"); });
     if (!process || ![process respondsToSelector:selector]) return 0;
     return ((pid_t (*)(id, SEL))objc_msgSend)(process, selector);
 }
@@ -169,7 +170,7 @@ static NSArray<NSDictionary *> *current_normalized_configs_sync(void){
 
 static NSArray<NSDictionary *> *current_normalized_resource_rules_sync(void){
     if (!normalized_resource_rules_snapshot){
-        normalized_resource_rules_snapshot = [vdt_resource_rules_from_prefs(VDTResourceReadPreferences()) copy];
+        normalized_resource_rules_snapshot = [vdt_resource_rules_from_prefs(VDTGetPrefs()) copy];
     }
     return normalized_resource_rules_snapshot;
 }
@@ -188,7 +189,7 @@ static NSDictionary<NSString *, NSDictionary *> *current_normalized_nice_rules_s
 typedef struct { BOOL valid, missing; dev_t dev; ino_t ino; off_t size; struct timespec mtime, ctime; } VDTPrefsFingerprint;
 static VDTPrefsFingerprint loaded_prefs_fingerprint;
 static BOOL prefs_reload_retry_needed;
-static void reloadPrefsSync();
+static BOOL reloadPrefsSync(BOOL restoringCPU = NO);
 
 static VDTPrefsFingerprint prefs_fingerprint_now(void){
     VDTPrefsFingerprint fp = {};
@@ -210,19 +211,16 @@ static BOOL prefs_fingerprint_equal(VDTPrefsFingerprint a, VDTPrefsFingerprint b
 }
 // Missing file = empty configuration (first install). Unreadable or corrupt
 // is NOT empty: getPrefs() used to turn it into @{} and drop every rule.
-static NSDictionary *read_prefs_for_reload(void){
-    NSError *error = nil;
-    NSData *data = [NSData dataWithContentsOfFile:PREFS_PATH options:0 error:&error];
-    if (!data) return [error.domain isEqual:NSCocoaErrorDomain] && error.code == NSFileReadNoSuchFileError ? @{} : nil;
-    id raw = [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:NULL error:nil];
-    return [raw isKindOfClass:[NSDictionary class]] ? raw : nil;
+static NSDictionary *read_prefs_for_reload(VDTPrefsFingerprint fp){
+    if (!fp.valid) return nil;
+    if (!fp.missing) return VDTResourceReadPreferences();
+    return loaded_prefs_fingerprint.valid && !loaded_prefs_fingerprint.missing ? nil : @{};
 }
 // Must run on vedette_serial_queue. Returns YES when a full reload ran.
 static BOOL reload_prefs_if_changed_sync(void){
     if (!prefs_reload_retry_needed &&
         prefs_fingerprint_equal(loaded_prefs_fingerprint, prefs_fingerprint_now())) return NO;
-    reloadPrefsSync();
-    return YES;
+    return reloadPrefsSync();
 }
 
 static NSString *target_instance_key(NSDictionary *target){
@@ -361,21 +359,22 @@ static void retire_targets_without_active_config(NSArray<NSDictionary *> *config
 }
 
 // One coalesced retry task, never a resident timer or repeated PID scan.
-static BOOL nice_retry_scheduled;
+static dispatch_time_t nice_retry_deadline;
 static NSUInteger nice_retry_generation;
 static void invalidate_nice_retry_sync(void){
     ++nice_retry_generation;
-    nice_retry_scheduled = NO;
+    nice_retry_deadline = 0;
 }
 static void schedule_nice_retry_sync(void){
     NSTimeInterval delay = vdt_nice_next_retry_delay();
-    if (nice_retry_scheduled || delay < 0) return;
-    nice_retry_scheduled = YES;
-    NSUInteger generation = nice_retry_generation;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(MAX(0.25, delay) * NSEC_PER_SEC)),
-                   vedette_serial_queue(), ^{
+    if (delay < 0) return;
+    dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(MAX(0.25, delay) * NSEC_PER_SEC));
+    if (nice_retry_deadline && nice_retry_deadline <= deadline) return;
+    nice_retry_deadline = deadline;
+    NSUInteger generation = ++nice_retry_generation;
+    dispatch_after(deadline, vedette_serial_queue(), ^{
         if (generation != nice_retry_generation) return;
-        nice_retry_scheduled = NO;
+        nice_retry_deadline = 0;
         vdt_nice_reconcile();
         vdt_nice_publish();
         schedule_nice_retry_sync();
@@ -392,22 +391,23 @@ static void apply_nice_targets_sync(NSArray<NSDictionary *> *targets){
 // Resource work never passes through CPU's launch dedup. Retries reuse only
 // resolved metadata; every backend operation still proves the live identity.
 static NSArray<NSDictionary *> *resource_retry_targets;
-static BOOL resource_retry_scheduled;
+static dispatch_time_t resource_retry_deadline;
 static NSUInteger resource_retry_generation;
 static void invalidate_resource_retry_sync(void){
     ++resource_retry_generation;
-    resource_retry_scheduled = NO;
+    resource_retry_deadline = 0;
     resource_retry_targets = nil; // never replay target intents from an earlier configuration
 }
 static void schedule_resource_retry_sync(void){
     NSTimeInterval delay = vdt_resource_next_retry_delay();
-    if (resource_retry_scheduled || delay < 0) return;
-    resource_retry_scheduled = YES;
-    NSUInteger generation = resource_retry_generation;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(MAX(0.25, delay) * NSEC_PER_SEC)),
-                   vedette_serial_queue(), ^{
+    if (delay < 0) return;
+    dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(MAX(0.25, delay) * NSEC_PER_SEC));
+    if (resource_retry_deadline && resource_retry_deadline <= deadline) return;
+    resource_retry_deadline = deadline;
+    NSUInteger generation = ++resource_retry_generation;
+    dispatch_after(deadline, vedette_serial_queue(), ^{
         if (generation != resource_retry_generation) return;
-        resource_retry_scheduled = NO;
+        resource_retry_deadline = 0;
         // A retry is a partial pass: no full batch, no latestCheck change, and
         // only targets that own an expired deadline are applied again.
         NSArray<NSDictionary *> *due = vdt_resource_due_targets(resource_retry_targets ?: @[]);
@@ -435,7 +435,7 @@ static void apply_resource_targets_sync(NSArray<NSDictionary *> *targets, BOOL f
         }
         resource_retry_targets = byInstance.allValues;
     }
-    if (fullSnapshot) vdt_resource_reconcile(targets);
+    if (fullSnapshot) vdt_resource_reconcile(resource_retry_targets);
     for (NSDictionary *target in targets) vdt_apply_resource_target(target);
     vdt_resource_publish();
     schedule_resource_retry_sync();
@@ -461,7 +461,7 @@ static BOOL engine_manages_pid(pid_t pid){
 // RunningBoard applied a new state to this PID (role, jetsam band or memory
 // limit). Re-assert the rules for this exact validated instance.
 static void handle_process_state_pid_sync(pid_t pid){
-    if (pid <= 1 || pid == getpid()) return;
+    if (pid <= 1 || pid == getpid() || !VDTGetPrefs()) return;
     NSString *instance = live_instance_token(pid);
     if (!instance) return;
     BOOL firstSighting = ![state_seen_instances() containsObject:instance];
@@ -491,7 +491,7 @@ static void handle_process_state_pid_sync(pid_t pid){
 
 static void reconcile_unreported_processes_sync(){
     // The 120 s scan must not keep resolving with a stale rule snapshot.
-    if (reload_prefs_if_changed_sync()) return; // the reload already ran the full pass
+    if (reload_prefs_if_changed_sync() || !VDTGetPrefs()) return;
     NSArray<NSDictionary *> *configs = current_normalized_configs_sync();
     BOOL scanComplete = NO; int scanError = 0;
     NSArray<NSDictionary *> *targets = vdt_resolve_targets_checked(configs, current_normalized_resource_rules_sync(), &scanComplete, &scanError);
@@ -516,6 +516,7 @@ static void reconcile_unreported_processes_sync(){
 static void drift_check_sync(void){
     // Every 30 s: the saved file is the authority, PREFS_CHANGED only a hint.
     reload_prefs_if_changed_sync();
+    if (!VDTGetPrefs()) return;
     vdt_nice_verify_managed();
     vdt_nice_publish();
     schedule_nice_retry_sync();
@@ -564,6 +565,7 @@ static void schedule_launch_catch_up_sync(){
 }
 
 static void handle_reported_pid_sync(pid_t pid){
+    if (!VDTGetPrefs()) return;
     NSArray<NSDictionary *> *configs = current_normalized_configs_sync();
     NSArray<NSDictionary *> *targets = vdt_targets_for_pid(pid, configs, current_normalized_resource_rules_sync());
     NSArray<NSDictionary *> *niceTargets = vdt_nice_targets_for_pid_from_rules(pid, current_normalized_nice_rules_sync());
@@ -618,23 +620,22 @@ static void enqueue_process_state_pid(pid_t pid){
 }
 
 // Core prefs reload logic. Must be called on vedette_serial_queue.
-static void reloadPrefsSync(){
-    // Taken BEFORE the read: a file replaced in between only costs one extra reload.
+static BOOL reloadPrefsSync(BOOL restoringCPU){
     VDTPrefsFingerprint fingerprint = prefs_fingerprint_now();
-    NSDictionary *newPrefs = read_prefs_for_reload();
-    if (!newPrefs) {
+    NSDictionary *newPrefs = read_prefs_for_reload(fingerprint);
+    if (!newPrefs || !prefs_fingerprint_equal(fingerprint, prefs_fingerprint_now())) {
         // Unreadable, corrupt or mid-replacement: keep the loaded rules and
         // retry on the next timer pass instead of applying an empty set.
         prefs_reload_retry_needed = YES;
-        return;
+        return NO;
     }
     prefs_reload_retry_needed = NO;
     loaded_prefs_fingerprint = fingerprint;
     NSArray<NSDictionary *> *configs = vdt_configs_from_prefs(newPrefs);
-    NSDictionary *resourcePrefs = VDTResourceReadPreferences();
+    NSDictionary *resourcePrefs = fingerprint.missing ? nil : newPrefs;
     NSArray<NSDictionary *> *resourceRules = vdt_resource_rules_from_prefs(resourcePrefs);
     VDTSetPrefs(newPrefs);
-    normalized_configs_snapshot = [configs copy];
+    normalized_configs_snapshot = restoringCPU ? @[] : [configs copy];
     normalized_resource_rules_snapshot = [resourceRules copy];
     normalized_nice_rules_snapshot = [VDTNiceRulesFromPrefs(newPrefs) copy];
     invalidate_nice_retry_sync();
@@ -647,11 +648,11 @@ static void reloadPrefsSync(){
     HBLogDebug(@"Vedette configs: %@", configs);
     HBLogDebug(@"Vedette targets: %@", targets);
 
-    retire_targets_without_active_config(configs);
+    if (!restoringCPU) retire_targets_without_active_config(configs);
     vdt_nice_reconcile();
     apply_nice_targets_sync(vdt_nice_resolve_targets_from_rules(current_normalized_nice_rules_sync()));
     [tracked_process_instances() removeAllObjects];
-    for (NSDictionary *target in targets) {
+    if (!restoringCPU) for (NSDictionary *target in targets) {
         NSString *instanceKey = target_instance_key(target);
         if (!instanceKey) continue;
 
@@ -668,6 +669,7 @@ static void reloadPrefsSync(){
     }
     apply_resource_targets_sync(targets, YES, scanComplete, scanError);
     vdt_nice_publish();
+    return YES;
 }
 
 // Bursts (switch + slider, several rows) collapse into one trailing reload.
@@ -690,14 +692,8 @@ static void reloadPrefs(){
 
 static void restoreAllMonitors(){
     dispatch_async(vedette_serial_queue(), ^{
-        // Nice restore follows the CURRENT saved settings, never a public
-        // notification alone. Its durable records do not depend on the CPU temp file.
-        NSDictionary *prefs = getPrefs();
-        invalidate_nice_retry_sync();
-        vdt_nice_reload(prefs);
-        vdt_nice_reconcile();
-        apply_nice_targets_sync(vdt_nice_resolve_targets(prefs));
-        vdt_nice_publish();
+        // A failed read keeps both live rule sets. The CPU snapshot is independent.
+        reloadPrefsSync(YES);
         // Force every entry from the uninstall snapshot to disabled, so each
         // resolved target takes the restore path and hands the process back to
         // the system. The previous implementation inferred app-vs-daemon from an
@@ -711,7 +707,7 @@ static void restoreAllMonitors(){
             [restoreConfigs addObject:restore];
         }
 
-        vdt_apply_targets(vdt_resolve_targets(restoreConfigs, vdt_resource_rules_from_prefs(getTempPrefs())));
+        vdt_apply_targets(vdt_resolve_targets(restoreConfigs, @[]));
         [tracked_process_instances() removeAllObjects];
         [managed_process_targets() removeAllObjects];
         // CPU stays restored until the saved settings change again. Package
@@ -720,13 +716,6 @@ static void restoreAllMonitors(){
         // the limits back up from the old in-memory snapshot. Reset has
         // already reloaded an empty configuration, so nothing is lost there.
         normalized_configs_snapshot = @[];
-        invalidate_resource_retry_sync();
-        NSDictionary *resourcePrefs = VDTResourceReadPreferences();
-        vdt_resource_reload(resourcePrefs);
-        BOOL scanComplete = NO; int scanError = 0;
-        NSArray *resourceTargets = vdt_resolve_targets_checked(vdt_configs_from_prefs(prefs),
-            vdt_resource_rules_from_prefs(resourcePrefs), &scanComplete, &scanError);
-        apply_resource_targets_sync(resourceTargets, YES, scanComplete, scanError);
 
         // Removing the snapshot is also the acknowledgement vedette-nicectl
         // waits for during package removal.
@@ -776,9 +765,14 @@ static void niceRefreshCallback(CFNotificationCenterRef center, void *observer,
             // the SAME nice snapshot the scans use: the old code reloaded the
             // coordinator from a private getPrefs() copy and left
             // normalized_nice_rules_snapshot stale for every later scan.
-            if (!reload_prefs_if_changed_sync()) {
+            BOOL reloaded = reload_prefs_if_changed_sync();
+            if (!VDTGetPrefs()) {
+                vdt_nice_restore_requested();
+                return;
+            }
+            if (!reloaded) {
                 invalidate_nice_retry_sync();
-                vdt_nice_reload(VDTGetPrefs() ?: @{});
+                vdt_nice_reload(VDTGetPrefs());
                 vdt_nice_reconcile();
                 for (NSDictionary *target in vdt_nice_resolve_targets_from_rules(current_normalized_nice_rules_sync()))
                     vdt_nice_apply(target);
@@ -796,7 +790,7 @@ static void resourceRemovalCallback(CFNotificationCenterRef center, void *observ
     (void)center; (void)observer; (void)name; (void)object; (void)userInfo;
     dispatch_async(vedette_serial_queue(), ^{
         invalidate_resource_retry_sync();
-        vdt_resource_reload(VDTResourceReadPreferences());
+        vdt_resource_reload(loaded_prefs_fingerprint.missing ? nil : VDTGetPrefs());
         vdt_resource_restore_all();
         vdt_resource_publish();
         schedule_resource_retry_sync();

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Vedette contributors. SPDX-License-Identifier: GPL-3.0-only
 #import "VDTNiceRuntime.h"
 #import "VDTNiceShared.h"
-#import "VDTNiceStore.h"
+#import "VDTStateStore.h"
 #import "VDTNicePolicy.h"
 #import "VDTNiceAttempt.h"
 #import "VDTProcessIdentity.h"
@@ -118,6 +118,17 @@ static BOOL decodeRecord(id raw, VDTNiceRecord *r) {
         .ownsValue = (bool)owns, .ownedValue = (int)owned, .hasIntent = (bool)intent, .intentValue = (int)pending};
     return captured && VDTNiceRecordIsValid(r);
 }
+static BOOL niceLegacyRecordsValid(NSDictionary *journal) {
+    NSDictionary *entries = journal[@"records"];
+    if (![entries isKindOfClass:NSDictionary.class] || entries.count > VDTNiceMaximumRecords) return NO;
+    for (NSString *key in entries) {
+        id entry = entries[key];
+        NSDictionary *target = [entry isKindOfClass:NSDictionary.class] ? boundTarget(entry[@"target"]) : nil;
+        VDTNiceRecord record = {};
+        if (!target || ![key isEqual:instanceKey(target)] || !decodeRecord(entry[@"record"], &record)) return NO;
+    }
+    return YES;
+}
 // A false Boolean identity check cannot distinguish ESRCH from a transient
 // permission/read failure. Only a proven lifetime mismatch or ESRCH is Gone.
 static VDTNiceIdentity nativeIdentity(pid_t pid, NSDictionary *target) {
@@ -178,6 +189,7 @@ static NSString *outcomeCode(VDTNiceOutcome outcome) {
     int loadError;
     BOOL paused;
     BOOL loaded;
+    BOOL migrationChecked;
     BOOL receiptDirty;
     BOOL verifying;
     NSTimeInterval lastReconcileAt;
@@ -219,15 +231,6 @@ static int writeCallback(pid_t pid, int value, void *raw) {
 static int saveCallback(const VDTNiceRecord *record, void *raw) {
     NativeContext *c = (NativeContext *)raw;
     return [c->owner save:record target:c->target];
-}
-static id readPlist(VDTNiceStore *store, const char *name, int *error) {
-    void *bytes = NULL; size_t length = 0;
-    *error = VDTNiceStoreRead(store, name, &bytes, &length);
-    if (*error) return nil;
-    NSData *data = [NSData dataWithBytesNoCopy:bytes length:length freeWhenDone:YES];
-    id result = [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:NULL error:nil];
-    if (!result) *error = EINVAL;
-    return result;
 }
 static int writePlist(VDTNiceStore *store, const char *name, NSDictionary *object) {
     NSData *data = [NSPropertyListSerialization dataWithPropertyList:object format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
@@ -275,15 +278,14 @@ static int writeStatusReceipt(VDTNiceStore *store, NSDictionary *receipt) {
     if (loaded) return;
     loaded = YES; loadError = 0; boot = VDTNiceBootToken();
     if (!boot) { loadError = ENOTSUP; return; }
-    BOOL needsStore = NO;
-    for (NSDictionary *rule in rules.allValues) if ([rule[@"requestedEnabled"] boolValue]) { needsStore = YES; break; }
-    loadError = VDTNiceStoreOpen(VDTNiceStateDirectory().fileSystemRepresentation, needsStore, &store);
-    if (loadError == ENOENT && !needsStore) {
-        if (!records.count) loadError = 0;
-        return;
+    loadError = VDTOpenStateStore(VDTNiceStateDirectory(), YES, &store);
+    if (loadError) { loaded = NO; return; }
+    if (!migrationChecked) {
+        loadError = VDTMigrateState(&store, boot, NO, NO, niceLegacyRecordsValid);
+        if (loadError) { VDTNiceStoreClose(&store); loaded = NO; return; }
+        migrationChecked = YES;
     }
-    if (loadError) return;
-    int error = 0; id raw = readPlist(&store, VDT_NICE_JOURNAL, &error);
+    int error = 0; id raw = VDTReadState(&store, VDT_NICE_JOURNAL, &error);
     if (error == ENOENT) {
         // Losing a journal while this coordinator still owns live records is
         // not a new installation. Keep the only remaining baseline in memory.
@@ -333,17 +335,28 @@ static int writeStatusReceipt(VDTNiceStore *store, NSDictionary *receipt) {
     NSString *oldNonce = restoreNonce;
     paused = NO; restoreNonce = nil;
     if (store.directoryFD < 0) return;
-    int error = 0; id request = readPlist(&store, VDT_NICE_REQUEST, &error);
+    int error = 0; id request = VDTReadState(&store, VDT_NICE_REQUEST, &error);
     if (error != ENOENT) {
         paused = YES; // Invalid/unreadable requests never permit a fresh write.
-        if (error || ![request isKindOfClass:NSDictionary.class] || ![request[@"version"] isEqual:@1] ||
+        if (error || !VDTStateHeaderValid(request) ||
             !text(request[@"nonce"], 100) || !text(request[@"boot"], 100)) {
             loadError = error ?: EINVAL;
         } else if (![request[@"boot"] isEqual:boot]) {
             int removed = VDTNiceStoreRemove(&store, VDT_NICE_REQUEST);
             if (removed) loadError = removed;
             paused = removed != 0;
-        } else restoreNonce = request[@"nonce"];
+        } else {
+            restoreNonce = request[@"nonce"];
+            if (loadError) restoreNonce = nil;
+            else if (!records.count && [request[@"restoreLegacy"] isEqual:@YES] && ![restoreNonce isEqual:oldNonce]) {
+                loadError = VDTMigrateState(&store, boot, NO, YES, niceLegacyRecordsValid);
+                if (loadError) restoreNonce = nil;
+                else {
+                    VDTNiceStoreClose(&store); loaded = NO;
+                    [self load];
+                }
+            }
+        }
     }
     if (wasPaused != paused || ![oldNonce ?: @"" isEqual:restoreNonce ?: @""]) receiptDirty = YES;
 }
@@ -707,6 +720,15 @@ static VDTNiceCoordinator *coordinator(void) {
     return value;
 }
 void vdt_nice_reload(NSDictionary *prefs) { [coordinator() reload:prefs]; }
+void vdt_nice_restore_requested(void) {
+    VDTNiceCoordinator *owner = coordinator();
+    VDTNiceStoreClose(&owner->store); owner->loaded = NO;
+    [owner load]; [owner checkRestoreRequest];
+    if (!owner->loadError && owner->paused && owner->restoreNonce) {
+        owner->receiptDirty = YES;
+        [owner restoreAll];
+    }
+}
 void vdt_nice_reconcile(void) { [coordinator() reconcile]; }
 void vdt_nice_apply(NSDictionary *target) { [coordinator() apply:target]; }
 void vdt_nice_publish(void) { [coordinator() publish]; }

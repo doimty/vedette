@@ -20,6 +20,9 @@ int VDTNiceStoreOpen(const char *path, int create, VDTNiceStore *store);
 void VDTNiceStoreClose(VDTNiceStore *store);
 int VDTNiceStoreRead(VDTNiceStore *store, const char *name, void **bytes, size_t *length);
 int VDTNiceStoreWrite(VDTNiceStore *store, const char *name, const void *bytes, size_t length);
+#if defined(__APPLE__)
+int VDTNiceStoreWriteExclusive(VDTNiceStore *store, const char *name, const void *bytes, size_t length);
+#endif
 int VDTNiceStoreRemove(VDTNiceStore *store, const char *name);
 #ifdef __cplusplus
 }

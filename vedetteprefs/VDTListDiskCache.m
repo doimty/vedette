@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #import "VDTListDiskCache.h"
 #import "../Common.h"
+#import "../VDTBoundedRead.h"
 #import <sys/stat.h>
 #import <sys/sysctl.h>
 
@@ -98,19 +99,30 @@ static VDTPathRewriter VDTMakeJBRootRewriter(id cachedRoot, NSString *currentRoo
 
 // Rewrites every string in a property list: values, dictionary keys, array
 // items and plists nested inside NSData (kept in their original format).
-static id VDTRelocateObject(id object, VDTPathRewriter rewrite) {
+static id VDTRelocateObject(id object, VDTPathRewriter rewrite, NSUInteger depth, NSUInteger *remaining) {
+    if (depth > 32 || !*remaining) return nil;
+    --*remaining;
     if ([object isKindOfClass:NSString.class]) return rewrite(object);
     if ([object isKindOfClass:NSArray.class]) {
-        NSMutableArray *array = [NSMutableArray arrayWithCapacity:[object count]];
-        for (id item in (NSArray *)object) [array addObject:VDTRelocateObject(item, rewrite)];
+        if ([object count] > *remaining) return nil;
+        NSMutableArray *array = [NSMutableArray array];
+        for (id item in (NSArray *)object) {
+            id value = VDTRelocateObject(item, rewrite, depth + 1, remaining);
+            if (!value) return nil;
+            [array addObject:value];
+        }
         return [array copy];
     }
     if ([object isKindOfClass:NSDictionary.class]) {
-        NSMutableDictionary *dictionary = [NSMutableDictionary dictionaryWithCapacity:[object count]];
-        [(NSDictionary *)object enumerateKeysAndObjectsUsingBlock:^(id key, id value, BOOL *stop) {
-            (void)stop;
-            dictionary[(id<NSCopying>)VDTRelocateObject(key, rewrite)] = VDTRelocateObject(value, rewrite);
-        }];
+        if ([object count] > *remaining / 2) return nil;
+        NSMutableDictionary *dictionary = [NSMutableDictionary dictionary];
+        for (NSString *key in (NSDictionary *)object) {
+            NSString *newKey = VDTRelocateObject(key, rewrite, depth + 1, remaining);
+            if (!newKey || dictionary[newKey]) return nil;
+            id value = VDTRelocateObject(object[key], rewrite, depth + 1, remaining);
+            if (!value) return nil;
+            dictionary[newKey] = value;
+        }
         return [dictionary copy];
     }
     if ([object isKindOfClass:NSData.class]) {
@@ -119,10 +131,11 @@ static id VDTRelocateObject(id object, VDTPathRewriter rewrite) {
             format:&format error:nil];
         // Not a plist, or OpenStep (which cannot be written back): keep the bytes.
         if (!nested || format == NSPropertyListOpenStepFormat) return object;
-        id relocated = VDTRelocateObject(nested, rewrite);
+        id relocated = VDTRelocateObject(nested, rewrite, depth + 1, remaining);
+        if (!relocated) return nil;
         if ([relocated isEqual:nested]) return object;
         NSData *data = [NSPropertyListSerialization dataWithPropertyList:relocated format:format options:0 error:nil];
-        return data ?: object;
+        return data;
     }
     return object;
 }
@@ -133,9 +146,7 @@ id VDTListDiskCacheRead(NSString *name, NSDictionary **fingerprint, BOOL *reloca
     if (fingerprint) *fingerprint = nil;
     if (relocated) *relocated = NO;
     NSString *path = VDTListDiskCachePath(name);
-    NSNumber *size = path ? [[NSFileManager defaultManager] attributesOfItemAtPath:path error:nil][NSFileSize] : nil;
-    if (!size || size.unsignedLongLongValue > VDT_LIST_DISK_CACHE_LIMIT) return nil;
-    NSData *data = [NSData dataWithContentsOfFile:path];
+    NSData *data = VDTReadBoundedFile(path, VDT_LIST_DISK_CACHE_LIMIT);
     id plist = data ? [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable
         format:NULL error:nil] : nil;
     if (![plist isKindOfClass:NSDictionary.class] || ![plist[@"fingerprint"] isKindOfClass:NSDictionary.class]) return nil;
@@ -144,8 +155,11 @@ id VDTListDiskCacheRead(NSString *name, NSDictionary **fingerprint, BOOL *reloca
     BOOL moved = NO;
     VDTPathRewriter rewrite = VDTMakeJBRootRewriter(plist[@"jbroot"], VDTCurrentJBRoot());
     if (rewrite) {
-        cachedFingerprint = VDTRelocateObject(cachedFingerprint, rewrite);
-        records = VDTRelocateObject(records, rewrite);
+        NSUInteger remaining = 250000;
+        cachedFingerprint = VDTRelocateObject(cachedFingerprint, rewrite, 0, &remaining);
+        if (!cachedFingerprint) return nil;
+        records = VDTRelocateObject(records, rewrite, 0, &remaining);
+        if (!records) return nil;
         moved = YES;
     }
     if (fingerprint) *fingerprint = cachedFingerprint;

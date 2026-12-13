@@ -19,6 +19,8 @@ extern "C" {
 BOOL VDTNiceParseValue(id value, int *result);
 NSString *VDTNiceRuleKey(VDTConfigType type, NSString *identifier);
 NSString *VDTNiceStateDirectory(void);
+// Capture before a save/retry, even when no row matches the saved rule yet.
+NSTimeInterval VDTNiceLastReceiptStamp(void);
 NSString *VDTNiceBootToken(void);
 // Display receipts use the stable boot-session UUID when available. The legacy
 // timeval token remains unchanged for recovery journals and removal handshakes.
@@ -44,7 +46,8 @@ BOOL VDTNiceRemoveIndependentRule(NSString *identifier, VDTConfigType type, NSEr
 BOOL VDTNiceSavePreference(NSString *identifier, VDTConfigType type,
                            NSString *key, id value, NSError **error);
 // Last execution receipt, not a live kernel query. Returns nil for missing or
-// malformed receipts, boot mismatch, or a row not matching CURRENT prefs.
+// malformed receipts or boot mismatch. An explicit loaded revision mismatch
+// returns settings-not-loaded. receiptStamp identifies the load (legacy: publish).
 // A boot-bound cache error instead returns receipt-unavailable/error and
 // receiptUpdatedAt, without check time/readback or any rule success claim.
 // A receipt row contains state (stable ASCII code), error, checkedAt, targetCount,

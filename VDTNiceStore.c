@@ -167,7 +167,7 @@ static int syncDirectory(int fd) {
     // were synced before rename; no claim of power-loss transactional durability.
     return errno == EINVAL || errno == ENOTSUP ? 0 : errno;
 }
-int VDTNiceStoreWrite(VDTNiceStore *store, const char *name, const void *bytes, size_t length) {
+static int writeFile(VDTNiceStore *store, const char *name, const void *bytes, size_t length, int exclusive) {
     if (!knownName(name) || (!bytes && length) || length > VDT_NICE_STORE_LIMIT) return EINVAL;
     if (geteuid() != 0) return EPERM;
     int error = currentDirectory(store);
@@ -194,11 +194,26 @@ int VDTNiceStoreWrite(VDTNiceStore *store, const char *name, const void *bytes, 
     if (close(fd) && !error) error = errno;
     if (!error) error = currentDirectory(store);
     if (!error) error = validateDestination(store, name);
-    if (!error && renameat(store->directoryFD, temp, store->directoryFD, name)) error = errno;
+    if (!error) {
+#if defined(__APPLE__)
+        if (renameatx_np(store->directoryFD, temp, store->directoryFD, name, exclusive ? RENAME_EXCL : 0)) error = errno;
+#else
+        (void)exclusive;
+        if (renameat(store->directoryFD, temp, store->directoryFD, name)) error = errno;
+#endif
+    }
     if (!error) error = syncDirectory(store->directoryFD);
     if (error) unlinkat(store->directoryFD, temp, 0);
     return error;
 }
+int VDTNiceStoreWrite(VDTNiceStore *store, const char *name, const void *bytes, size_t length) {
+    return writeFile(store, name, bytes, length, 0);
+}
+#if defined(__APPLE__)
+int VDTNiceStoreWriteExclusive(VDTNiceStore *store, const char *name, const void *bytes, size_t length) {
+    return writeFile(store, name, bytes, length, 1);
+}
+#endif
 int VDTNiceStoreRemove(VDTNiceStore *store, const char *name) {
     if (!knownName(name)) return EINVAL;
     if (geteuid() != 0) return EPERM;

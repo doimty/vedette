@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Vedette contributors. SPDX-License-Identifier: GPL-3.0-only
 #import "VDTNiceShared.h"
-#import "VDTNiceStore.h"
+#import "VDTStateStore.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
@@ -44,8 +44,14 @@ NSString *VDTNiceRuleKey(VDTConfigType type, NSString *identifier) {
 }
 // Fixed rootfs paths (no jbroot, no NSSearchPath): runningboardd (root) and
 // Preferences (mobile) must agree. state/ is created root:wheel 0755 by the
-// root writer (VDTNiceStoreOpen); the old /var/tmp stores are ignored.
-NSString *VDTNiceStateDirectory(void) { return @"/var/mobile/Library/Caches/com.doimty.vedette/state/nice"; }
+// root writer (VDTNiceStoreOpen). Only recovery consults the legacy paths.
+NSString *VDTNiceStateDirectory(void) {
+#ifdef VDT_TEST_STATE_DIRECTORY
+    return VDT_TEST_STATE_DIRECTORY(@"nice");
+#else
+    return @"/var/mobile/Library/Caches/com.doimty.vedette/state/nice";
+#endif
+}
 NSString *VDTNiceBootToken(void) {
     struct timeval boot = {}; size_t length = sizeof(boot);
     if (sysctlbyname("kern.boottime", &boot, &length, NULL, 0) || length != sizeof(boot) ||
@@ -282,11 +288,13 @@ static NSDictionary *niceLoadedRules(id raw) {
 NSDictionary *VDTNiceMatchingStatus(NSString *identifier, VDTConfigType type, NSDictionary *prefs) {
     return VDTNiceMatchingStatusWithHost(identifier, type, nil, prefs);
 }
-NSDictionary *VDTNiceMatchingStatusWithHost(NSString *identifier, VDTConfigType type, NSString *host, NSDictionary *prefs) {
-    NSString *key = VDTNiceRuleKey(type, identifier);
-    if (!key) return nil;
+static BOOL niceReceiptInteger(id value) {
+    return [value isKindOfClass:NSNumber.class] && CFGetTypeID((__bridge CFTypeRef)value) == CFNumberGetTypeID() &&
+        !CFNumberIsFloatType((__bridge CFNumberRef)value);
+}
+static NSDictionary *niceReadReceipt(void) {
     VDTNiceStore store;
-    if (VDTNiceStoreOpen(VDTNiceStateDirectory().fileSystemRepresentation, 0, &store)) return nil;
+    if (VDTOpenStateStore(VDTNiceStateDirectory(), NO, &store)) return nil;
     void *bytes = NULL; size_t length = 0;
     int error = VDTNiceStoreRead(&store, VDT_NICE_STATUS, &bytes, &length);
     VDTNiceStoreClose(&store);
@@ -295,7 +303,28 @@ NSDictionary *VDTNiceMatchingStatusWithHost(NSString *identifier, VDTConfigType 
     id raw = [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:NULL error:nil];
     if (![raw isKindOfClass:NSDictionary.class]) return nil;
     NSDictionary *receipt = raw;
-    if (![receipt[@"version"] isEqual:@1] || !VDTNiceReceiptBootMatches(receipt)) return nil;
+    if (!niceReceiptInteger(receipt[@"version"]) || ![receipt[@"version"] isEqual:@1] ||
+        !VDTNiceReceiptBootMatches(receipt)) return nil;
+    return receipt;
+}
+static NSTimeInterval niceReceiptTime(id stamp) {
+    if (![stamp isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)stamp) == CFBooleanGetTypeID()) return 0;
+    double seconds = [stamp doubleValue];
+    return isfinite(seconds) && seconds > 0 && seconds < 253402300800.0 ? seconds : 0;
+}
+static NSTimeInterval niceReceiptStamp(NSDictionary *receipt) {
+    // Republishing an older load must not acknowledge a same-revision retry.
+    id stamp = receipt[@"statusError"] ? receipt[@"updatedAt"] : (receipt[@"rulesLoadedAt"] ?: receipt[@"updatedAt"]);
+    return niceReceiptTime(stamp);
+}
+NSTimeInterval VDTNiceLastReceiptStamp(void) {
+    return niceReceiptStamp(niceReadReceipt());
+}
+NSDictionary *VDTNiceMatchingStatusWithHost(NSString *identifier, VDTConfigType type, NSString *host, NSDictionary *prefs) {
+    NSString *key = VDTNiceRuleKey(type, identifier);
+    if (!key) return nil;
+    NSDictionary *receipt = niceReadReceipt();
+    if (!receipt) return nil;
     id statusError = receipt[@"statusError"];
     if (statusError) {
         const char *encoding = [statusError isKindOfClass:NSNumber.class] ? [statusError objCType] : NULL;
@@ -308,30 +337,34 @@ NSDictionary *VDTNiceMatchingStatusWithHost(NSString *identifier, VDTConfigType 
             [stamp doubleValue] >= 253402300800.0) return nil;
         // Global display-cache failure, not a rule result. Do not attach the
         // current settings, reuse an old success row, or invent a check time.
-        return @{@"state": @"receipt-unavailable", @"error": statusError, @"receiptUpdatedAt": stamp};
+        return @{@"state": @"receipt-unavailable", @"error": statusError, @"receiptUpdatedAt": stamp, @"receiptStamp": stamp};
     }
     if (![receipt[@"rules"] isKindOfClass:NSDictionary.class]) return nil;
-    NSDictionary *loaded = niceLoadedRules(receipt[@"loadedRules"]);
-    if (loaded) {
-        NSDictionary *expected = VDTNiceEffectiveRule(identifier, type, host, prefs);
-        NSString *sourceKey = VDTNiceRuleKey((VDTConfigType)[expected[@"sourceType"] unsignedIntegerValue],
-            expected[@"sourceIdentifier"]);
-        NSString *want = [expected[@"present"] boolValue] ? (expected[@"sourceRevision"] ?: @"") : nil;
-        NSString *have = sourceKey ? loaded[sourceKey] : nil;
-        // An inheriting extension must not still have its removed own rule loaded.
-        BOOL staleOwn = [expected[@"inherited"] boolValue] && loaded[key] != nil;
-        id stamp = [receipt[@"updatedAt"] isKindOfClass:NSNumber.class] ? receipt[@"updatedAt"] : @0;
-        if (staleOwn || (want ? ![have isEqual:want] : have != nil))
-            return @{@"state": @"settings-not-loaded", @"receiptUpdatedAt": stamp,
-                @"loadedRevision": have ?: @"", @"savedRevision": want ?: @""};
-        if (![receipt[@"rules"][key] isKindOfClass:NSDictionary.class] && [expected[@"enabled"] boolValue])
-            // Loaded and enabled, but no instance was identified in this publish.
-            return @{@"state": @"target-not-running", @"targetCount": @0, @"receiptUpdatedAt": stamp};
-    }
     id row = receipt[@"rules"][key];
-    if (![row isKindOfClass:NSDictionary.class] || ![row[@"state"] isKindOfClass:NSString.class]) return nil;
+    if (row && (![row isKindOfClass:NSDictionary.class] || ![row[@"state"] isKindOfClass:NSString.class])) return nil;
     if (type == VDTConfigTypeExtension && !host) host = row[@"containingAppIdentifier"];
     NSDictionary *rule = VDTNiceEffectiveRule(identifier, type, host, prefs);
+    NSNumber *receiptStamp = @(niceReceiptStamp(receipt));
+    NSDictionary *loaded = niceLoadedRules(receipt[@"loadedRules"]);
+    if (loaded) {
+        NSString *sourceKey = VDTNiceRuleKey((VDTConfigType)[rule[@"sourceType"] unsignedIntegerValue],
+            rule[@"sourceIdentifier"]);
+        NSString *want = [rule[@"present"] boolValue] ? (rule[@"sourceRevision"] ?: @"") : nil;
+        NSString *have = sourceKey ? loaded[sourceKey] : nil;
+        // An inheriting extension must not still have its removed own rule loaded.
+        BOOL staleOwn = [rule[@"inherited"] boolValue] && loaded[key] != nil;
+        id stamp = [receipt[@"updatedAt"] isKindOfClass:NSNumber.class] ? receipt[@"updatedAt"] : @0;
+        if (staleOwn || (want ? ![have isEqual:want] : have != nil))
+            return @{@"state": @"settings-not-loaded", @"receiptUpdatedAt": stamp, @"receiptStamp": receiptStamp,
+                @"loadedRevision": have ?: @"", @"savedRevision": want ?: @""};
+        if (!row && [rule[@"enabled"] boolValue] && receiptStamp.doubleValue > 0 &&
+            niceReceiptTime(receipt[@"updatedAt"]) > 0 && [receipt[@"paused"] isEqual:@NO] &&
+            CFGetTypeID((__bridge CFTypeRef)receipt[@"paused"]) == CFBooleanGetTypeID() &&
+            niceReceiptInteger(receipt[@"storeError"]) && [receipt[@"storeError"] isEqual:@0])
+            // Loaded and enabled, but no instance was identified in this publish.
+            return @{@"state": @"target-not-running", @"targetCount": @0, @"receiptUpdatedAt": stamp, @"receiptStamp": receiptStamp};
+    }
+    if (!row) return nil;
     for (NSString *field in @[@"identifier", @"type", @"value", @"valid", @"revision", @"enabled", @"requestedEnabled"])
         if (![row[field] isEqual:rule[field]]) return nil;
     if (type == VDTConfigTypeExtension) {
@@ -345,5 +378,7 @@ NSDictionary *VDTNiceMatchingStatusWithHost(NSString *identifier, VDTConfigType 
             if (![row[field] isEqual:rule[field]]) return nil;
         }
     }
-    return row;
+    NSMutableDictionary *status = [row mutableCopy];
+    status[@"receiptStamp"] = receiptStamp;
+    return [status copy];
 }

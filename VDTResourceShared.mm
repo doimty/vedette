@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Vedette contributors. SPDX-License-Identifier: GPL-3.0-only
 #import "VDTResourceShared.h"
 #import "VDTNiceShared.h"
-#import "VDTNiceStore.h"
+#import "VDTStateStore.h"
+#import "VDTBoundedRead.h"
 #include <errno.h>
 #include <math.h>
 #include <notify.h>
@@ -14,7 +15,13 @@ static BOOL resourceBoolean(id value, BOOL fallback) {
         CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID() && [value boolValue]) : fallback;
 }
 // Sibling of the nice store under the same root-owned state/ directory.
-NSString *VDTResourceStateDirectory(void) { return @"/var/mobile/Library/Caches/com.doimty.vedette/state/resource"; }
+NSString *VDTResourceStateDirectory(void) {
+#ifdef VDT_TEST_STATE_DIRECTORY
+    return VDT_TEST_STATE_DIRECTORY(@"resource");
+#else
+    return VDT_RESOURCE_STATE_DIRECTORY;
+#endif
+}
 // The per-rule switches are the only opt-in. The former resource-write toggle
 // is gone: memory/reclaim rules apply whenever they are enabled and Vedette is
 // on, while a stale @"resourceWriteEnabled" key in saved preferences is
@@ -65,11 +72,8 @@ static NSDictionary *resourcePrefsForUpdate(void) {
 NSDictionary *VDTResourceReadPreferences(void) {
     // Unlike the legacy CPU convenience reader, a failed/missing plist is not
     // an empty configuration and cannot authorize resource restoration.
-    NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:PREFS_PATH error:nil];
-    if (![attributes[NSFileType] isEqual:NSFileTypeRegular] ||
-        [attributes[NSFileSize] unsignedLongLongValue] > VDT_NICE_STORE_LIMIT) return nil;
-    NSData *data = [NSData dataWithContentsOfFile:PREFS_PATH options:NSDataReadingMappedIfSafe error:nil];
-    if (!data || data.length > VDT_NICE_STORE_LIMIT) return nil;
+    NSData *data = VDTReadBoundedFile(PREFS_PATH, VDT_NICE_STORE_LIMIT);
+    if (!data) return nil;
     id raw = [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:NULL error:nil];
     return [raw isKindOfClass:NSDictionary.class] ? [raw copy] : nil;
 }
@@ -77,7 +81,7 @@ NSDictionary *VDTResourceMatchingStatus(NSString *identifier, VDTConfigType type
     NSString *key = VDTNiceRuleKey(type, identifier);
     if (!key) return nil;
     VDTNiceStore store;
-    if (VDTNiceStoreOpen(VDTResourceStateDirectory().fileSystemRepresentation, 0, &store)) return nil;
+    if (VDTOpenStateStore(VDTResourceStateDirectory(), NO, &store)) return nil;
     void *bytes = NULL; size_t length = 0;
     int error = VDTNiceStoreRead(&store, VDT_NICE_STATUS, &bytes, &length);
     VDTNiceStoreClose(&store); if (error) return nil;
@@ -86,6 +90,7 @@ NSDictionary *VDTResourceMatchingStatus(NSString *identifier, VDTConfigType type
     if (![raw isKindOfClass:NSDictionary.class] || ![raw[@"version"] isEqual:@1] ||
         !VDTNiceReceiptBootMatches(raw) || ![raw[@"configuration"] isEqual:VDTResourceConfiguration(prefs)]) return nil;
     NSDictionary *receipt = raw;
+    if (receipt[@"storeError"] && ![receipt[@"storeError"] isKindOfClass:NSNumber.class]) return nil;
     if ([receipt[@"storeError"] intValue]) return @{@"state": @"store-error", @"storeError": receipt[@"storeError"]};
     if (receipt[@"configurationValid"] && !resourceBoolean(receipt[@"configurationValid"], NO))
         return @{@"state": @"configuration-unavailable", @"configurationValid": @NO, @"checkedAt": @0};

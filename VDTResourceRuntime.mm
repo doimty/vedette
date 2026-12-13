@@ -3,7 +3,7 @@
 #import "VDTResourceShared.h"
 #import "VDTResourceSystemBackend.h"
 #import "VDTNiceShared.h"
-#import "VDTNiceStore.h"
+#import "VDTStateStore.h"
 #import "VDTBundleIdentity.h"
 #include "VDTResourceSummary.h"
 #include "VDTSpringBoardIdentity.h"
@@ -13,6 +13,7 @@
 #include <notify.h>
 #include <sys/sysctl.h>
 #include <stdlib.h>
+#include <string.h>
 
 static NSMutableDictionary *resourceRowsByInstance;
 static NSMutableDictionary *resourceRecords, *resourceRows, *resourceAttempts, *resourceDue;
@@ -32,6 +33,7 @@ static uint32_t resourceLatestFullBatch;
 static NSSet<NSString *> *resourceRetrySweep;
 static double resourceRetrySweepAt;
 static NSDictionary *resourceLastPublishedStable;
+static NSData *resourceLastPublishedData;
 static BOOL resourceGlobalConfigurationValid, resourceEnumerationComplete;
 static uint32_t resourceCheckBatch;
 static int resourceScanError;
@@ -110,6 +112,18 @@ static BOOL resourceSideValid(id raw, BOOL memory) {
     // SET(-1) is a request, not a GET value. Never store it as an original/last.
     return !wanted || (memory ? resourceValueValid(wanted, YES) : resourcePriorityValid(wanted, -1));
 }
+static BOOL resourceRecordsValid(NSDictionary *journal) {
+    id major = journal[@"darwinMajor"], records = journal[@"records"];
+    if (!resourceInteger(major, 21, INT32_MAX) || [major intValue] != resourceDarwin ||
+        ![records isKindOfClass:NSDictionary.class] || [records count] > 2048) return NO;
+    for (id key in records) {
+        id raw = records[key]; NSDictionary *target = [raw isKindOfClass:NSDictionary.class] ? resourceBound(raw[@"target"]) : nil;
+        if (!target || ![key isEqual:resourceInstance(target)] || (!raw[@"memory"] && !raw[@"priority"]) ||
+            (raw[@"memory"] && !resourceSideValid(raw[@"memory"], YES)) ||
+            (raw[@"priority"] && !resourceSideValid(raw[@"priority"], NO))) return NO;
+    }
+    return YES;
+}
 static BOOL resourcePersist(void) {
     if (!resourceBoot || !VDTPolicyDarwinMajorIsKnown(resourceDarwin)) { resourceStoreError = ENOTSUP; return NO; }
     NSData *data = [NSPropertyListSerialization dataWithPropertyList:@{@"version": @1, @"boot": resourceBoot,
@@ -119,49 +133,38 @@ static BOOL resourcePersist(void) {
     // identical journal each tick.
     if (!resourceStoreError && resourceLastPersisted && [data isEqual:resourceLastPersisted]) return YES;
     VDTNiceStore store;
-    int error = VDTNiceStoreOpen(VDTResourceStateDirectory().fileSystemRepresentation, 1, &store);
+    int error = VDTOpenStateStore(VDTResourceStateDirectory(), YES, &store);
     if (!error) { error = VDTNiceStoreWrite(&store, VDT_NICE_JOURNAL, data.bytes, data.length); VDTNiceStoreClose(&store); }
     resourceLastPersisted = error ? nil : data;
     resourceStoreError = error; return !error;
 }
-static NSDictionary *resourceRead(const char *name, int *error) {
-    VDTNiceStore store; void *bytes = NULL; size_t length = 0;
-    *error = VDTNiceStoreOpen(VDTResourceStateDirectory().fileSystemRepresentation, 1, &store);
-    if (*error) return nil;
-    *error = VDTNiceStoreRead(&store, name, &bytes, &length); VDTNiceStoreClose(&store);
-    if (*error) return nil;
-    NSData *data = [NSData dataWithBytesNoCopy:bytes length:length freeWhenDone:YES];
-    id raw = [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:NULL error:nil];
-    if (![raw isKindOfClass:NSDictionary.class]) { *error = EINVAL; return nil; }
-    return raw;
-}
-static void resourceLoad(void) {
+static void resourceLoad(BOOL restoreLegacy = NO) {
     if (resourceLoaded) { if (resourceStoreError) resourcePersist(); return; }
     resourceBoot = VDTNiceBootToken(); resourceDarwin = resourceDarwinMajor();
     resourceLastPersisted = nil;
     resourceRecords = [NSMutableDictionary dictionary];
     if (!resourceBoot || !VDTPolicyDarwinMajorIsKnown(resourceDarwin)) { resourceStoreError = ENOTSUP; return; }
-    int error = 0; NSDictionary *journal = resourceRead(VDT_NICE_JOURNAL, &error);
+    static BOOL migrationChecked;
+    VDTNiceStore store;
+    int error = VDTOpenStateStore(VDTResourceStateDirectory(), YES, &store);
+    if (error) { resourceStoreError = error; return; }
+    if (!migrationChecked || restoreLegacy) {
+        error = VDTMigrateState(&store, resourceBoot, YES, restoreLegacy, resourceRecordsValid);
+        if (error) { VDTNiceStoreClose(&store); resourceStoreError = error; return; }
+        migrationChecked = YES;
+    }
+    NSDictionary *journal = VDTReadState(&store, VDT_NICE_JOURNAL, &error);
+    VDTNiceStoreClose(&store);
     if (error == ENOENT) { resourceLoaded = resourcePersist(); return; }
     if (error || ![journal[@"version"] isEqual:@1] || !resourceText(journal[@"boot"], 80)) {
         resourceStoreError = error ?: EINVAL; return;
     }
     // Lifetime tokens from another boot cannot authorize restoration.
     if (![journal[@"boot"] isEqual:resourceBoot]) { resourceLoaded = resourcePersist(); return; }
-    id savedMajor = journal[@"darwinMajor"];
-    if (!resourceInteger(savedMajor, 21, INT32_MAX) || [savedMajor intValue] != resourceDarwin) {
-        resourceStoreError = EINVAL; return;
-    }
+    if (!resourceRecordsValid(journal)) { resourceStoreError = EINVAL; return; }
     id records = journal[@"records"];
-    if (![records isKindOfClass:NSDictionary.class] || [records count] > 2048) { resourceStoreError = EINVAL; return; }
     NSMutableDictionary *checked = [NSMutableDictionary dictionary];
-    for (id key in records) {
-        id raw = records[key]; NSDictionary *target = [raw isKindOfClass:NSDictionary.class] ? resourceBound(raw[@"target"]) : nil;
-        if (!target || ![key isEqual:resourceInstance(target)] || (!raw[@"memory"] && !raw[@"priority"]) ||
-            (raw[@"memory"] && !resourceSideValid(raw[@"memory"], YES)) ||
-            (raw[@"priority"] && !resourceSideValid(raw[@"priority"], NO))) { resourceStoreError = EINVAL; return; }
-        checked[key] = [raw mutableCopy];
-    }
+    for (id key in records) checked[key] = [records[key] mutableCopy];
     resourceRecords = checked; resourceLoaded = YES; resourceStoreError = 0;
 }
 // Only an observed different start token or ESRCH proves an old lifetime gone.
@@ -688,11 +691,12 @@ void vdt_resource_begin_check(NSArray<NSDictionary *> *targets, BOOL enumeration
     // this check; an incomplete one keeps the instances recorded earlier.
     if (resourceEnumerationComplete || !resourceRowsByInstance) resourceRowsByInstance = [NSMutableDictionary dictionary];
 }
+static void resourceCheckRequest(void);
 void vdt_resource_reload(NSDictionary *prefs) {
     if (!resourceRows) resourceRows = [NSMutableDictionary dictionary]; else [resourceRows removeAllObjects];
     resourceRowsByInstance = [NSMutableDictionary dictionary];
     resourceBatchOpen = NO; resourceBatchFull = NO; resourceBatchTouched = nil; resourceLatestFullBatch = 0;
-    resourceRetrySweep = nil; resourceLastPublishedStable = nil;
+    resourceRetrySweep = nil; resourceLastPublishedStable = nil; resourceLastPublishedData = nil;
     resourceCheckBatch = 0; resourceLastCheckAttempt = nil;
     resourceEnumerationComplete = NO; resourceScanError = 0;
     resourceCurrentPrefs = [prefs isKindOfClass:NSDictionary.class] ? [prefs copy] : nil;
@@ -702,32 +706,55 @@ void vdt_resource_reload(NSDictionary *prefs) {
     resourceAttempts = [NSMutableDictionary dictionary]; resourceDue = [NSMutableDictionary dictionary];
     resourceConfiguration = VDTResourceConfiguration(prefs); resourceWrites = VDTResourceWriteEnabled(prefs);
     resourceLoad();
+    resourceCheckRequest();
+}
+static void resourceCheckRequest(void) {
     resourceControlError = 0;
-    int error = 0; NSDictionary *request = resourceRead(VDT_NICE_REQUEST, &error);
+    VDTNiceStore store;
+    int error = VDTOpenStateStore(VDTResourceStateDirectory(), YES, &store);
+    if (error) {
+        resourcePaused = YES; resourceRestoreNonce = nil; resourceControlError = error;
+        return;
+    }
+    NSDictionary *request = VDTReadState(&store, VDT_NICE_REQUEST, &error);
     if (error == ENOENT) { resourcePaused = NO; resourceRestoreNonce = nil; }
-    else if (!error && [request[@"version"] isEqual:@1] && resourceText(request[@"boot"], 80) &&
+    else if (!error && VDTStateHeaderValid(request) && resourceText(request[@"boot"], 80) &&
         resourceText(request[@"nonce"], 80) && resourceBoot && ![request[@"boot"] isEqual:resourceBoot]) {
         // A removal request from an earlier boot cannot pause this boot (the
         // nice coordinator applies the same rule): discard it and resume.
         // Otherwise a package that stayed installed after a failed resume
         // would keep every memory/reclaim rule disabled until reinstall.
-        VDTNiceStore store;
-        int removed = VDTNiceStoreOpen(VDTResourceStateDirectory().fileSystemRepresentation, 1, &store);
-        if (!removed) { removed = VDTNiceStoreRemove(&store, VDT_NICE_REQUEST); VDTNiceStoreClose(&store); }
+        int removed = VDTNiceStoreRemove(&store, VDT_NICE_REQUEST);
         resourcePaused = removed != 0; resourceRestoreNonce = nil;
         if (removed) resourceControlError = removed;
     }
-    else if (error || ![request[@"version"] isEqual:@1] || ![request[@"boot"] isEqual:resourceBoot] ||
+    else if (error || !VDTStateHeaderValid(request) || ![request[@"boot"] isEqual:resourceBoot] ||
         !resourceText(request[@"nonce"], 80)) {
         resourcePaused = YES; resourceRestoreNonce = nil;
         resourceControlError = error ?: EINVAL;
     }
-    else { resourcePaused = YES; resourceRestoreNonce = request[@"nonce"]; }
+    else {
+        BOOL newRequest = ![resourceRestoreNonce isEqual:request[@"nonce"]];
+        resourcePaused = YES; resourceRestoreNonce = request[@"nonce"];
+        if (newRequest && [request[@"restoreLegacy"] isEqual:@YES]) {
+            if (resourceLoaded && !resourceStoreError && !resourceRecords.count) {
+                resourceLoaded = NO;
+                resourceLoad(YES);
+            }
+            if (!resourceLoaded || resourceStoreError) resourceRestoreNonce = nil;
+        }
+    }
+    VDTNiceStoreClose(&store);
+}
+static void resourceRetryLoad(void) {
+    BOOL wasLoaded = resourceLoaded;
+    resourceLoad();
+    if (!wasLoaded && resourceLoaded) resourceCheckRequest();
 }
 static BOOL resourceApply(NSDictionary *rawTarget, const VDTMemoryRule *memory, const VDTJetsamRule *jetsam, BOOL restoreMissing) {
     NSDictionary *target = resourceBound(rawTarget);
     if (!target) return NO;
-    resourceLoad();
+    resourceRetryLoad();
     if (!resourceLoaded || resourceStoreError || resourceControlError) { resourceRow(target, @"store-error", nil); return NO; }
     if (!resourceGlobalConfigurationValid && !resourcePaused) {
         resourceRow(target, @"configuration-invalid", @{@"memorySkip": @(VDTApplySkipUnsupported),
@@ -798,6 +825,7 @@ BOOL vdt_resource_apply(NSDictionary *target, const VDTMemoryRule *memory, const
     return resourceApply(target, memory, jetsam, YES);
 }
 void vdt_resource_reconcile(NSArray<NSDictionary *> *targets) {
+    if (!resourceLoaded) resourceRetryLoad();
     NSMutableSet *observed = [NSMutableSet set];
     for (NSDictionary *target in targets) {
         NSDictionary *bound = resourceBound(target);
@@ -943,10 +971,21 @@ void vdt_resource_publish(void) {
     // Same result as the last successful publish (ignoring batch numbers and
     // timestamps): no rewrite, no notification.
     NSDictionary *stable = resourceStable(receipt);
-    if (resourceLastPublishedStable && [stable isEqual:resourceLastPublishedStable]) return;
     VDTNiceStore store;
-    if (VDTNiceStoreOpen(VDTResourceStateDirectory().fileSystemRepresentation, 1, &store)) return;
+    if (VDTOpenStateStore(VDTResourceStateDirectory(), YES, &store)) return;
+    if (resourceLastPublishedStable && [stable isEqual:resourceLastPublishedStable]) {
+        void *bytes = NULL; size_t length = 0;
+        if (!VDTNiceStoreRead(&store, VDT_NICE_STATUS, &bytes, &length)) {
+            BOOL same = resourceLastPublishedData && length == resourceLastPublishedData.length &&
+                !memcmp(bytes, resourceLastPublishedData.bytes, length);
+            free(bytes);
+            if (same) { VDTNiceStoreClose(&store); return; }
+        }
+    }
     int error = VDTNiceStoreWrite(&store, VDT_NICE_STATUS, data.bytes, data.length);
     VDTNiceStoreClose(&store);
-    if (!error) { resourceLastPublishedStable = stable; notify_post(VDT_RESOURCE_STATUS_NN); }
+    if (!error) {
+        resourceLastPublishedStable = stable; resourceLastPublishedData = data;
+        notify_post(VDT_RESOURCE_STATUS_NN);
+    }
 }
