@@ -270,6 +270,15 @@ BOOL VDTNiceRemoveIndependentRule(NSString *identifier, VDTConfigType type, NSEr
     notify_post([PREFS_CHANGED_NN UTF8String]);
     return YES;
 }
+// Receipt field written by the runtime: rule key -> revision it had loaded.
+// Absent or malformed (older runtimes) means unknown, never a mismatch.
+static NSDictionary *niceLoadedRules(id raw) {
+    if (![raw isKindOfClass:NSDictionary.class] || [raw count] > 4096) return nil;
+    for (id key in raw)
+        if (![key isKindOfClass:NSString.class] || [key length] > 1100 ||
+            ![raw[key] isKindOfClass:NSString.class] || [raw[key] length] > 80) return nil;
+    return raw;
+}
 NSDictionary *VDTNiceMatchingStatus(NSString *identifier, VDTConfigType type, NSDictionary *prefs) {
     return VDTNiceMatchingStatusWithHost(identifier, type, nil, prefs);
 }
@@ -302,6 +311,23 @@ NSDictionary *VDTNiceMatchingStatusWithHost(NSString *identifier, VDTConfigType 
         return @{@"state": @"receipt-unavailable", @"error": statusError, @"receiptUpdatedAt": stamp};
     }
     if (![receipt[@"rules"] isKindOfClass:NSDictionary.class]) return nil;
+    NSDictionary *loaded = niceLoadedRules(receipt[@"loadedRules"]);
+    if (loaded) {
+        NSDictionary *expected = VDTNiceEffectiveRule(identifier, type, host, prefs);
+        NSString *sourceKey = VDTNiceRuleKey((VDTConfigType)[expected[@"sourceType"] unsignedIntegerValue],
+            expected[@"sourceIdentifier"]);
+        NSString *want = [expected[@"present"] boolValue] ? (expected[@"sourceRevision"] ?: @"") : nil;
+        NSString *have = sourceKey ? loaded[sourceKey] : nil;
+        // An inheriting extension must not still have its removed own rule loaded.
+        BOOL staleOwn = [expected[@"inherited"] boolValue] && loaded[key] != nil;
+        id stamp = [receipt[@"updatedAt"] isKindOfClass:NSNumber.class] ? receipt[@"updatedAt"] : @0;
+        if (staleOwn || (want ? ![have isEqual:want] : have != nil))
+            return @{@"state": @"settings-not-loaded", @"receiptUpdatedAt": stamp,
+                @"loadedRevision": have ?: @"", @"savedRevision": want ?: @""};
+        if (![receipt[@"rules"][key] isKindOfClass:NSDictionary.class] && [expected[@"enabled"] boolValue])
+            // Loaded and enabled, but no instance was identified in this publish.
+            return @{@"state": @"target-not-running", @"targetCount": @0, @"receiptUpdatedAt": stamp};
+    }
     id row = receipt[@"rules"][key];
     if (![row isKindOfClass:NSDictionary.class] || ![row[@"state"] isKindOfClass:NSString.class]) return nil;
     if (type == VDTConfigTypeExtension && !host) host = row[@"containingAppIdentifier"];

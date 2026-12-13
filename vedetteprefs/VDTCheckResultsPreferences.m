@@ -16,6 +16,8 @@
     NSArray<PSSpecifier *> *_specifiers;
     NSArray<PSSpecifier *> *_resultRows;
     BOOL _buildingSpecifiers, _nicePending, _refreshScheduled;
+    BOOL _niceNoResponse;
+    NSUInteger _pendingGeneration;
     int _resourceToken;
     BOOL _resourceObserverRegistered;
 }
@@ -56,7 +58,7 @@
     VDTConfigType type = [_owner vdtNiceConfigurationType];
     NSString *host = type == VDTConfigTypeExtension ? [self verifiedHostForIdentifier:identifier] : nil;
     NSMutableDictionary *context = [@{@"identifier": identifier, @"type": @(type),
-        @"nicePending": @(_nicePending)} mutableCopy];
+        @"nicePending": @(_nicePending), @"niceNoResponse": @(_niceNoResponse)} mutableCopy];
     if (host) context[@"host"] = host;
     return [context copy];
 }
@@ -118,14 +120,28 @@
 - (void)refreshDisplay {
     // Explicitly reread historical files, not a request for live verification.
     _nicePending = NO;
+    _niceNoResponse = NO; ++_pendingGeneration;
     [self reloadModels];
 }
 - (void)markNicePending {
     _nicePending = YES;
+    _niceNoResponse = NO;
+    // A save or retry is answered by the writer's results notification. Never
+    // wait forever: after the timeout say that no result arrived.
+    NSUInteger generation = ++_pendingGeneration;
+    __weak VDTCheckResultsPreferences *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        VDTCheckResultsPreferences *strongSelf = weakSelf;
+        if (!strongSelf || generation != strongSelf->_pendingGeneration || !strongSelf->_nicePending) return;
+        strongSelf->_nicePending = NO;
+        strongSelf->_niceNoResponse = YES;
+        [strongSelf reloadModels];
+    });
     [self reloadModels];
 }
 - (void)niceResultDidChange {
     _nicePending = NO;
+    _niceNoResponse = NO; ++_pendingGeneration;
     [self reloadModels];
 }
 - (void)requestNiceRetry {

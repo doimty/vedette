@@ -16,6 +16,8 @@
 #include <limits.h>
 #include <notify.h>
 #include <objc/message.h>
+#include <errno.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -177,6 +179,50 @@ static NSDictionary<NSString *, NSDictionary *> *current_normalized_nice_rules_s
         normalized_nice_rules_snapshot = [VDTNiceRulesFromPrefs(VDTGetPrefs()) copy];
     }
     return normalized_nice_rules_snapshot;
+}
+
+// Identity of the prefs file the snapshots above were built from. Darwin
+// notifications are only a hint: timer passes compare this with the file and
+// reload when it differs, so one missed or late PREFS_CHANGED cannot leave a
+// stale rule set in place until the user happens to save again.
+typedef struct { BOOL valid, missing; dev_t dev; ino_t ino; off_t size; struct timespec mtime, ctime; } VDTPrefsFingerprint;
+static VDTPrefsFingerprint loaded_prefs_fingerprint;
+static BOOL prefs_reload_retry_needed;
+static void reloadPrefsSync();
+
+static VDTPrefsFingerprint prefs_fingerprint_now(void){
+    VDTPrefsFingerprint fp = {};
+    struct stat st;
+    if (stat(PREFS_PATH.fileSystemRepresentation, &st) == 0) {
+        fp.valid = YES; fp.dev = st.st_dev; fp.ino = st.st_ino; fp.size = st.st_size;
+        fp.mtime = st.st_mtimespec; fp.ctime = st.st_ctimespec;
+    } else if (errno == ENOENT) {
+        fp.valid = YES; fp.missing = YES;
+    }
+    return fp;
+}
+static BOOL prefs_fingerprint_equal(VDTPrefsFingerprint a, VDTPrefsFingerprint b){
+    if (!a.valid || !b.valid) return NO;
+    if (a.missing || b.missing) return a.missing == b.missing;
+    return a.dev == b.dev && a.ino == b.ino && a.size == b.size &&
+        a.mtime.tv_sec == b.mtime.tv_sec && a.mtime.tv_nsec == b.mtime.tv_nsec &&
+        a.ctime.tv_sec == b.ctime.tv_sec && a.ctime.tv_nsec == b.ctime.tv_nsec;
+}
+// Missing file = empty configuration (first install). Unreadable or corrupt
+// is NOT empty: getPrefs() used to turn it into @{} and drop every rule.
+static NSDictionary *read_prefs_for_reload(void){
+    NSError *error = nil;
+    NSData *data = [NSData dataWithContentsOfFile:PREFS_PATH options:0 error:&error];
+    if (!data) return [error.domain isEqual:NSCocoaErrorDomain] && error.code == NSFileReadNoSuchFileError ? @{} : nil;
+    id raw = [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:NULL error:nil];
+    return [raw isKindOfClass:[NSDictionary class]] ? raw : nil;
+}
+// Must run on vedette_serial_queue. Returns YES when a full reload ran.
+static BOOL reload_prefs_if_changed_sync(void){
+    if (!prefs_reload_retry_needed &&
+        prefs_fingerprint_equal(loaded_prefs_fingerprint, prefs_fingerprint_now())) return NO;
+    reloadPrefsSync();
+    return YES;
 }
 
 static NSString *target_instance_key(NSDictionary *target){
@@ -444,6 +490,8 @@ static void handle_process_state_pid_sync(pid_t pid){
 }
 
 static void reconcile_unreported_processes_sync(){
+    // The 120 s scan must not keep resolving with a stale rule snapshot.
+    if (reload_prefs_if_changed_sync()) return; // the reload already ran the full pass
     NSArray<NSDictionary *> *configs = current_normalized_configs_sync();
     BOOL scanComplete = NO; int scanError = 0;
     NSArray<NSDictionary *> *targets = vdt_resolve_targets_checked(configs, current_normalized_resource_rules_sync(), &scanComplete, &scanError);
@@ -466,6 +514,8 @@ static void reconcile_unreported_processes_sync(){
 }
 
 static void drift_check_sync(void){
+    // Every 30 s: the saved file is the authority, PREFS_CHANGED only a hint.
+    reload_prefs_if_changed_sync();
     vdt_nice_verify_managed();
     vdt_nice_publish();
     schedule_nice_retry_sync();
@@ -569,7 +619,17 @@ static void enqueue_process_state_pid(pid_t pid){
 
 // Core prefs reload logic. Must be called on vedette_serial_queue.
 static void reloadPrefsSync(){
-    NSDictionary *newPrefs = getPrefs();
+    // Taken BEFORE the read: a file replaced in between only costs one extra reload.
+    VDTPrefsFingerprint fingerprint = prefs_fingerprint_now();
+    NSDictionary *newPrefs = read_prefs_for_reload();
+    if (!newPrefs) {
+        // Unreadable, corrupt or mid-replacement: keep the loaded rules and
+        // retry on the next timer pass instead of applying an empty set.
+        prefs_reload_retry_needed = YES;
+        return;
+    }
+    prefs_reload_retry_needed = NO;
+    loaded_prefs_fingerprint = fingerprint;
     NSArray<NSDictionary *> *configs = vdt_configs_from_prefs(newPrefs);
     NSDictionary *resourcePrefs = VDTResourceReadPreferences();
     NSArray<NSDictionary *> *resourceRules = vdt_resource_rules_from_prefs(resourcePrefs);
@@ -610,10 +670,21 @@ static void reloadPrefsSync(){
     vdt_nice_publish();
 }
 
-// Async wrapper — safe to call from any context (CFNotificationCallback, etc.)
+// Bursts (switch + slider, several rows) collapse into one trailing reload.
+// It reads the file when it runs, so it covers every notification before it.
+static BOOL prefs_reload_scheduled;
+static void schedule_prefs_reload_sync(void){
+    if (prefs_reload_scheduled) return;
+    prefs_reload_scheduled = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 150 * NSEC_PER_MSEC), vedette_serial_queue(), ^{
+        prefs_reload_scheduled = NO;
+        reloadPrefsSync();
+    });
+}
+// Async wrapper — safe to call from any context.
 static void reloadPrefs(){
     dispatch_async(vedette_serial_queue(), ^{
-        reloadPrefsSync();
+        schedule_prefs_reload_sync();
     });
 }
 
@@ -699,15 +770,21 @@ static void niceRefreshCallback(CFNotificationCenterRef center, void *observer,
         if (nice_refresh_scheduled) return;
         nice_refresh_scheduled = YES;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), vedette_serial_queue(), ^{
-            NSDictionary *prefs = getPrefs();
-            invalidate_nice_retry_sync();
-            vdt_nice_reload(prefs);
-            vdt_nice_reconcile();
-            for (NSDictionary *target in vdt_nice_resolve_targets(prefs))
-                vdt_nice_apply(target);
+            nice_refresh_scheduled = NO;
+            // An explicit check first makes the writer catch up with the saved
+            // file (full reload, every snapshot together). Otherwise it reuses
+            // the SAME nice snapshot the scans use: the old code reloaded the
+            // coordinator from a private getPrefs() copy and left
+            // normalized_nice_rules_snapshot stale for every later scan.
+            if (!reload_prefs_if_changed_sync()) {
+                invalidate_nice_retry_sync();
+                vdt_nice_reload(VDTGetPrefs() ?: @{});
+                vdt_nice_reconcile();
+                for (NSDictionary *target in vdt_nice_resolve_targets_from_rules(current_normalized_nice_rules_sync()))
+                    vdt_nice_apply(target);
+            }
             vdt_nice_publish();
             schedule_nice_retry_sync();
-            nice_refresh_scheduled = NO;
         });
     });
 }
@@ -724,6 +801,24 @@ static void resourceRemovalCallback(CFNotificationCenterRef center, void *observ
         vdt_resource_publish();
         schedule_resource_retry_sync();
     });
+}
+
+// Engine notifications are delivered straight onto the engine's serial queue,
+// like NOTIFY_PID_NN, instead of through CFNotificationCenter's Darwin center,
+// which first hands every callback to runningboardd's main thread. The CF
+// observer remains only as a fallback if registration fails.
+static int engine_notify_tokens[5];
+static void register_engine_notification(const char *name, int *token, CFNotificationCallback callback){
+    int status = notify_register_dispatch(name, token, vedette_serial_queue(), ^(int t){
+        (void)t;
+        callback(NULL, NULL, NULL, NULL, NULL); // every callback here ignores its arguments
+    });
+    if (status == NOTIFY_STATUS_OK) return;
+    CFStringRef cfName = CFStringCreateWithCString(kCFAllocatorDefault, name, kCFStringEncodingUTF8);
+    if (!cfName) return;
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, callback, cfName, NULL,
+        CFNotificationSuspensionBehaviorDeliverImmediately);
+    CFRelease(cfName);
 }
 
 static NSString *current_executable_path(pid_t pid){
@@ -749,12 +844,16 @@ static void vdt_launch_setup_once(void){
         BOOL isRunningBoard = [executablePath isEqualToString:@"/usr/libexec/runningboardd"];
 
         if (isRunningBoard) {
+            // Register BEFORE the first read: a save landing between the initial
+            // read and registration was otherwise lost until the next save.
+            register_engine_notification(PREFS_CHANGED_NN.UTF8String, &engine_notify_tokens[0], prefsChangedCallback);
+            register_engine_notification(RESTORE_ALL_MONITORS_NN.UTF8String, &engine_notify_tokens[1], restoreAllMonitorsCallback);
+            register_engine_notification(VDT_RESOURCE_RESTORE_NN, &engine_notify_tokens[2], resourceRemovalCallback);
+            register_engine_notification(VDT_NICE_RETRY_NOTIFICATION, &engine_notify_tokens[3], niceRefreshCallback);
+            register_engine_notification(VDT_NICE_RESTORE_NOTIFICATION, &engine_notify_tokens[4], niceRefreshCallback);
             reloadPrefs();
             install_runningboard_state_forwarder();
             install_engine_timers();
-            CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, resourceRemovalCallback, CFSTR(VDT_RESOURCE_RESTORE_NN), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
-            CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, niceRefreshCallback, CFSTR(VDT_NICE_RETRY_NOTIFICATION), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
-            CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, niceRefreshCallback, CFSTR(VDT_NICE_RESTORE_NOTIFICATION), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
             notify_register_dispatch(NOTIFY_PID_NN,
                                      &notify_pid_token,
                                      dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0),
@@ -775,8 +874,6 @@ static void vdt_launch_setup_once(void){
                     }
                 });
             });
-            CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, prefsChangedCallback, (CFStringRef)PREFS_CHANGED_NN, NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
-            CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, restoreAllMonitorsCallback, (CFStringRef)RESTORE_ALL_MONITORS_NN, NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
             return;
         }
 

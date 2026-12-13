@@ -83,6 +83,10 @@ NSArray<NSDictionary *> *VDTReadCheckResultModels(NSDictionary *context, BOOL ni
         niceReceipt = VDTNiceMatchingStatusWithHost(identifier, type, host, prefs);
     } else niceRule = readerRule(nil, prefs, NO);
     niceReceipt = readerReceipt(niceReceipt, prefs);
+    // Pending timed out and nothing matches the current settings: the writer
+    // never answered this change. A matching or settings-not-loaded receipt wins.
+    if (!nicePending && !niceReceipt && [context[@"niceNoResponse"] isEqual:@YES])
+        niceReceipt = @{@"localNoResponse": @YES};
     if (nicePending) {
         // This is a transient local presentation flag, not a new observation.
         // Keep the real old readback and check time instead of suppressing them.

@@ -181,6 +181,7 @@ static NSString *outcomeCode(VDTNiceOutcome outcome) {
     BOOL receiptDirty;
     BOOL verifying;
     NSTimeInterval lastReconcileAt;
+    NSTimeInterval rulesLoadedAt;
 }
 - (void)reload:(NSDictionary *)prefs;
 - (void)reconcile;
@@ -348,6 +349,7 @@ static int writeStatusReceipt(VDTNiceStore *store, NSDictionary *receipt) {
 }
 - (void)reload:(NSDictionary *)prefs {
     rules = VDTNiceRulesFromPrefs(prefs);
+    rulesLoadedAt = NSDate.date.timeIntervalSince1970;
     receiptDirty = YES;
     [attempted removeAllObjects]; [attemptStates removeAllObjects]; [goneCleanupStarted removeAllObjects]; [outcomes removeAllObjects];
     VDTNiceStoreClose(&store); loaded = NO;
@@ -668,7 +670,15 @@ static int writeStatusReceipt(VDTNiceStore *store, NSDictionary *receipt) {
         if (newestCheck > 0) { row[@"checkedAt"] = @(newestCheck); row[@"oldestCheckedAt"] = @(oldestCheck); }
         rows[key] = row;
     }
+    // Which saved nice rules (key -> revision) this receipt was computed from.
+    // A valid rule without a resolved instance has no row above, so without
+    // this map the settings page cannot tell "writer never loaded my rule"
+    // from "writer loaded it but identified no running instance".
+    NSMutableDictionary *loadedRules = [NSMutableDictionary dictionary];
+    for (NSString *key in rules)
+        if ([rules[key][@"present"] boolValue]) loadedRules[key] = rules[key][@"revision"] ?: @"";
     NSDictionary *receipt = VDTNiceReceiptWithBootSession(@{@"schema": @2, @"version": @1, @"boot": boot, @"rules": rows,
+        @"loadedRules": loadedRules, @"rulesLoadedAt": @(rulesLoadedAt),
         @"recordCount": @(records.count), @"pendingRestoreCount": @(totalPendingRestore),
         @"paused": @(paused), @"restoreNonce": restoreNonce ?: @"", @"storeError": @(loadError),
         @"updatedAt": @(NSDate.date.timeIntervalSince1970)});

@@ -137,7 +137,7 @@ static NSString *VDTCheckNiceState(NSDictionary *receipt) {
         @"verify-failed": @"Nice state verify failed", @"store-failed": @"Nice state store failed",
         @"conflict": @"Nice state conflict", @"invalid": @"Nice state invalid", @"protected": @"Nice state protected",
         @"state-unavailable": @"Nice state unavailable", @"boot-unavailable": @"Nice state boot unavailable",
-        @"paused": @"Nice state paused"};
+        @"paused": @"Nice state paused", @"settings-not-loaded": @"Writer has not loaded these settings"};
     if (!receipt) return @"Waiting for execution result";
     if ([VDTCheckString(receipt[@"state"]) isEqual:@"receipt-unavailable"])
         return VDTCheckInteger(receipt[@"error"]).longLongValue == EFBIG
@@ -189,7 +189,8 @@ static NSString *VDTCheckTone(NSString *state) {
     if ([@[@"Changed; not overwritten", @"Rule not applied", @"Resource journal unavailable", @"Readback failed",
         @"Resource write not verified", @"Write backend unavailable", @"Nice state conflict", @"Nice state read failed",
         @"Nice state write failed", @"Nice state verify failed", @"Nice state store failed", @"Nice state invalid",
-        @"Nice receipt exceeds size limit", @"Nice receipt unavailable"] containsObject:state])
+        @"Nice receipt exceeds size limit", @"Nice receipt unavailable",
+        @"Writer has not loaded these settings", @"No response from the writer"] containsObject:state])
         return @"warning";
     return @"neutral";
 }
@@ -286,6 +287,10 @@ static NSString *VDTCheckInterpretation(NSString *stateKey, BOOL unavailable, BO
     if (unavailable) key = @"Saved settings could not be read. No enabled or successful state can be inferred.";
     else if (invalid) key = @"Saved settings are incomplete or invalid. Recorded readbacks are kept as history.";
     else if (localPending) key = @"A check was requested from this screen. Earlier readbacks and times remain unchanged until a new result is recorded.";
+    else if ([stateKey isEqual:@"Writer has not loaded these settings"])
+        key = @"The background writer (runningboardd) last published a result for older saved settings, so this rule has not been applied yet. Tap Check / retry nice to ask it to reload.";
+    else if ([stateKey isEqual:@"No response from the writer"])
+        key = @"No new result arrived after this change. The background writer may not have received it; earlier readbacks are not a confirmation.";
     else if (historical) key = @"This is an earlier recorded result. The latest attempt did not check this instance.";
     else if (summary.present && !summary.valid)
         key = @"Coverage is missing, malformed, or belongs to another check. Earlier readbacks are shown without a new success claim.";
@@ -327,6 +332,7 @@ static NSDictionary *VDTCheckRow(NSString *title, NSDictionary *rule, NSDictiona
     BOOL invalid = VDTCheckSettingsInvalid(rule, receipt, memory, nice);
     BOOL historical = VDTCheckTrue(receipt[@"historicalOnly"]);
     BOOL localPending = nice && VDTCheckTrue(receipt[@"localPending"]);
+    BOOL noResponse = nice && !localPending && VDTCheckTrue(receipt[@"localNoResponse"]);
     VDTCheckSummary resourceSummary = nice ? (VDTCheckSummary){0} : VDTCheckResourceSummary(receipt, side);
     NSDictionary *latest = nice ? nil : VDTCheckLatestCheck(receipt);
     NSString *stateKey = nice ? VDTCheckNiceState(receipt) : VDTCheckResourceState(receipt, side);
@@ -364,6 +370,7 @@ static NSDictionary *VDTCheckRow(NSString *title, NSDictionary *rule, NSDictiona
     BOOL niceAllConfirmed = niceAll && niceMatched == niceLive.longLongValue;
     if (niceAllConfirmed && [stateKey isEqual:@"Reported applied; readback missing"]) stateKey = @"Rule readback matched";
     if (nice && !VDTCheckRuleMatches(receipt, rule)) stateKey = @"Receipt belongs to earlier settings";
+    if (noResponse) stateKey = @"No response from the writer";
     if (unavailable) stateKey = @"Saved settings unavailable";
     else if (invalid) stateKey = @"Incomplete settings";
     NSString *state = VDTCheckText(localize, stateKey);
@@ -380,6 +387,11 @@ static NSDictionary *VDTCheckRow(NSString *title, NSDictionary *rule, NSDictiona
     if (unavailable) compactState = @"Saved settings unavailable";
     else if (invalid) { /* Unknown settings cannot confirm any current result. */ }
     else if (localPending) compactState = @"Checking…";
+    else if ([stateKey isEqual:@"Writer has not loaded these settings"]) {
+        compactState = @"Settings not loaded"; compactTone = @"warning";
+    } else if ([stateKey isEqual:@"No response from the writer"]) {
+        compactState = @"No response"; compactTone = @"warning";
+    }
     else if (niceAll && !paused && !off && niceMatched > 0) {
         compactState = niceAllConfirmed ? @"Confirmed" : @"Not confirmed";
         compactTone = niceAllConfirmed ? @"ok" : niceMismatch.longLongValue ? @"warning" : @"neutral";

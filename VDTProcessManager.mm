@@ -863,6 +863,13 @@ static NSDictionary *nice_target_for_pid(pid_t pid, NSDictionary<NSString *, NSD
     if (extensionPath && !info) return nil;
     NSString *appPath = application_bundle_path_for_executable(extensionPath ?: path);
     NSString *host = appPath ? vdt_nonEmptyString(appproxy_from_bundle_path(appPath).bundleIdentifier) : nil;
+    if (appPath && !host) {
+        // LaunchServices can answer nil inside runningboardd. Without a host the
+        // App and every extension inheriting from it silently resolve to no nice
+        // target, and the receipt then has no row for the rule at all.
+        NSDictionary *appInfo = [NSDictionary dictionaryWithContentsOfFile:[appPath stringByAppendingPathComponent:@"Info.plist"]];
+        host = [appInfo isKindOfClass:[NSDictionary class]] ? vdt_nonEmptyString(appInfo[@"CFBundleIdentifier"]) : nil;
+    }
     NSString *name = nil, *comm = nil;
     VDTConfigType type = VDTConfigTypeDaemon;
     NSDictionary *rule = nil;

@@ -418,3 +418,10 @@
 "Jetsam · %@ %@" = "Jetsam · %@ %@";
 "Unlimited" = "Unlimited";
 "System default" = "System default";
+
+"Writer has not loaded these settings" = "Writer has not loaded these settings";
+"No response from the writer" = "No response from the writer";
+"Settings not loaded" = "Settings not loaded";
+"No response" = "No response";
+"The background writer (runningboardd) last published a result for older saved settings, so this rule has not been applied yet. Tap Check / retry nice to ask it to reload." = "The background writer (runningboardd) last published a result for older saved settings, so this rule has not been applied yet. Tap Check / retry nice to ask it to reload.";
+"No new result arrived after this change. The background writer may not have received it; earlier readbacks are not a confirmation." = "No new result arrived after this change. The background writer may not have received it; earlier readbacks are not a confirmation.";
