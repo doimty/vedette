@@ -24,6 +24,11 @@ organize_folder() {
     if [ ! -e "$dir/settings.plist" ]; then
         for old in "$prefs/com.doimty.vedette.plist" "$prefs/com.udevs.vedette.plist"; do
             [ -f "$old" ] || continue
+            # A corrupt file falls through to the older source.
+            if command -v plutil >/dev/null 2>&1 && ! plutil -lint "$old" >/dev/null 2>&1; then
+                echo "Vedette: $old is not a valid plist; skipped." >&2
+                continue
+            fi
             if cp -p "$old" "$dir/settings.plist"; then
                 mv -f "$old" "$old.migrated" || true
                 echo "Vedette: moved rules to $dir/settings.plist"

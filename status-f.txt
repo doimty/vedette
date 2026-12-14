@@ -1,0 +1,2 @@
+== f1 exit 1
+== f2 exit 1

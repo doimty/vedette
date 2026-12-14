@@ -17,7 +17,6 @@ static inline NSString *VDTMarkerPrimaryPath(void) {
 }
 
 #define VDT_MARKER_PRIMARY VDTMarkerPrimaryPath()
-#define VDT_MARKER_FALLBACK @"/tmp/com.udevs.vedette.marker.plist"
 #define VDT_MARKER_MAX_EVENTS 40
 #define VDT_NOTIFY_MAX_EVENTS 40
 
@@ -73,11 +72,9 @@ void VDTMarkerRecord(NSString *processName, pid_t pid, NSString *executablePath,
             plist[@"events"] = events;
             plist[@"counters"] = counters;
             plist[@"primaryPath"] = VDT_MARKER_PRIMARY;
-            plist[@"fallbackPath"] = VDT_MARKER_FALLBACK;
 
             VDTEnsureDataDirectory(VDT_LOGS_DIRECTORY);
             [plist writeToFile:VDT_MARKER_PRIMARY atomically:YES];
-            [plist writeToFile:VDT_MARKER_FALLBACK atomically:YES];
         }
     });
 }
@@ -124,11 +121,9 @@ void VDTNotifyPostRecord(NSString *processName, pid_t pid, NSString *identifier,
             plist[@"notifyEvents"] = events;
             plist[@"notifyCounters"] = counters;
             plist[@"primaryPath"] = VDT_MARKER_PRIMARY;
-            plist[@"fallbackPath"] = VDT_MARKER_FALLBACK;
 
             VDTEnsureDataDirectory(VDT_LOGS_DIRECTORY);
             [plist writeToFile:VDT_MARKER_PRIMARY atomically:YES];
-            [plist writeToFile:VDT_MARKER_FALLBACK atomically:YES];
         }
     });
 }
