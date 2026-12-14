@@ -17,6 +17,16 @@ organize_folder() {
             mkdir -p "$target" && chown "$owner" "$target" && chmod 0755 "$target" || true
         fi
     done
+    # Engine journals: the root writer refuses a state/ that is not root-owned
+    # (VDTNiceStoreOpen), so create it, or repair one a permission tool handed
+    # to mobile, as root:wheel 0755. Files inside keep their own checks.
+    for sub in state state/nice state/resource; do
+        target="$dir/$sub"
+        [ -L "$target" ] && rm -f "$target"
+        mkdir -p "$target" && chown root:wheel "$target" && chmod 0755 "$target" || true
+    done
+    find "$dir/state/nice" "$dir/state/resource" -maxdepth 1 -type f ! -user 0 \
+        -exec chown root:wheel {} + 2>/dev/null || true
     # 1.2.5 test builds put list/icon caches straight into the folder.
     for old in lists icons; do
         [ -d "$dir/$old" ] && rm -rf "$dir/$old"
