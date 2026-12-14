@@ -103,7 +103,7 @@ static NSArray<VDTDaemonInfo *> *VDTReadDaemonCache(NSDictionary **fingerprint, 
 }
 
 // A failed write only costs the next cold launch a scan. VDTListDiskCache logs
-// it, records it in last-error.txt and retries it on the next request.
+// it, records it in logs/list-cache-error.txt and retries it on the next request.
 static void VDTWriteDaemonCache(NSArray<VDTDaemonInfo *> *infos, NSDictionary *fingerprint) {
     (void)VDTListDiskCacheWrite(VDTListDiskCacheDaemons, fingerprint, VDTDaemonRecordsFromInfos(infos));
 }

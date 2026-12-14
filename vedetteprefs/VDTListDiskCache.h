@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #import <Foundation/Foundation.h>
 
-// Persistent list caches in Vedette's settings folder (VDT_DATA_DIRECTORY), one file per list so
+// Persistent list caches in Vedette's settings folder (VDT_DATA_DIRECTORY/cache/lists), one file per list so
 // no list can overwrite another:
-//   Preferences/com.doimty.vedette/lists/<name>.plist    {fingerprint, records, jbroot}
-//   Preferences/com.doimty.vedette/lists/last-error.txt  the most recent write failure
+//   Preferences/com.doimty.vedette/cache/lists/<name>.plist    {fingerprint, records, jbroot}
+//   Preferences/com.doimty.vedette/logs/list-cache-error.txt   the most recent write failure
 // Each file is capped at VDT_LIST_DISK_CACHE_LIMIT, for reads and writes. The
 // owner defines its fingerprint and validates its records; this module only
 // stores them and follows a RootHide jbroot rename (.jbroot-<hex> changes on
@@ -34,7 +34,7 @@ id VDTListDiskCacheRead(NSString *name, NSDictionary **fingerprint, BOOL *reloca
 
 // Any thread except this module's own queue; blocks until the write finished.
 // Stores records with fingerprint and the current jbroot. A failure is logged,
-// written to last-error.txt, and an IO failure is kept for
+// written to logs/list-cache-error.txt, and an IO failure is kept for
 // VDTListDiskCacheRetryPendingWrite. A later write always replaces it: one
 // failure never stops future writes.
 BOOL VDTListDiskCacheWrite(NSString *name, NSDictionary *fingerprint, id records);

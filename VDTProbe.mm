@@ -11,7 +11,7 @@ static inline NSString *VDTMarkerPrimaryPath(void) {
     static NSString *path;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        path = jbroot(@"/var/mobile/Library/Preferences/com.udevs.vedette.marker.plist");
+        path = [VDT_LOGS_DIRECTORY stringByAppendingPathComponent:@"probe-marker.plist"];
     });
     return path;
 }
@@ -75,6 +75,7 @@ void VDTMarkerRecord(NSString *processName, pid_t pid, NSString *executablePath,
             plist[@"primaryPath"] = VDT_MARKER_PRIMARY;
             plist[@"fallbackPath"] = VDT_MARKER_FALLBACK;
 
+            VDTEnsureDataDirectory(VDT_LOGS_DIRECTORY);
             [plist writeToFile:VDT_MARKER_PRIMARY atomically:YES];
             [plist writeToFile:VDT_MARKER_FALLBACK atomically:YES];
         }
@@ -125,6 +126,7 @@ void VDTNotifyPostRecord(NSString *processName, pid_t pid, NSString *identifier,
             plist[@"primaryPath"] = VDT_MARKER_PRIMARY;
             plist[@"fallbackPath"] = VDT_MARKER_FALLBACK;
 
+            VDTEnsureDataDirectory(VDT_LOGS_DIRECTORY);
             [plist writeToFile:VDT_MARKER_PRIMARY atomically:YES];
             [plist writeToFile:VDT_MARKER_FALLBACK atomically:YES];
         }

@@ -1,24 +1,56 @@
 #!/bin/bash
 set -u
-# One-time rule migration: com.udevs.vedette.plist -> com.doimty.vedette.plist.
-# The legacy file is kept as *.migrated; an existing new file is never overwritten.
-migrate_prefs() {
-    dir="$1"
-    old="$dir/com.udevs.vedette.plist"
-    new="$dir/com.doimty.vedette.plist"
-    if [ -f "$old" ] && [ ! -e "$new" ]; then
-        if cp -p "$old" "$new"; then
-            mv -f "$old" "$old.migrated" || true
-            echo "Vedette: migrated rules to $new"
-        else
-            echo "Vedette: rule migration failed; legacy file kept." >&2
+# One-time move into Vedette's single folder:
+#   Preferences/com.doimty.vedette/{settings.plist,state,cache,backup,logs}
+# Rules come from com.doimty.vedette.plist (1.1.15-1.2.5) or, failing that,
+# com.udevs.vedette.plist; the source is kept as *.migrated and an existing
+# settings.plist is never overwritten. Caches and the old reset snapshot are
+# disposable and are removed. Old engine journals under /var/tmp are left for
+# the runtime's own one-time import.
+organize_folder() {
+    prefs="$1"
+    dir="$prefs/com.doimty.vedette"
+    owner="$(stat -c '%u:%g' "$prefs" 2>/dev/null || stat -f '%u:%g' "$prefs" 2>/dev/null || echo 501:501)"
+    for sub in "" cache cache/lists cache/icons backup logs; do
+        target="$dir${sub:+/$sub}"
+        if [ ! -d "$target" ]; then
+            mkdir -p "$target" && chown "$owner" "$target" && chmod 0755 "$target" || true
         fi
+    done
+    # 1.2.5 test builds put list/icon caches straight into the folder.
+    for old in lists icons; do
+        [ -d "$dir/$old" ] && rm -rf "$dir/$old"
+    done
+    if [ ! -e "$dir/settings.plist" ]; then
+        for old in "$prefs/com.doimty.vedette.plist" "$prefs/com.udevs.vedette.plist"; do
+            [ -f "$old" ] || continue
+            if cp -p "$old" "$dir/settings.plist"; then
+                mv -f "$old" "$old.migrated" || true
+                echo "Vedette: moved rules to $dir/settings.plist"
+            else
+                echo "Vedette: rule migration failed; $old kept." >&2
+            fi
+            break
+        done
     fi
+    [ -f "$prefs/com.udevs.vedette.marker.plist" ] && mv -f "$prefs/com.udevs.vedette.marker.plist" "$dir/logs/probe-marker.plist" || true
+}
+cleanup_old_caches() {
+    root="$1"
+    old="$root/var/mobile/Library/Caches/com.doimty.vedette"
+    # Only the disposable caches; a state/ store there is left untouched.
+    rm -rf "$old/lists" "$old/icons" 2>/dev/null || true
+    rmdir "$old" 2>/dev/null || true
+    rm -f "$root/var/tmp/com.doimty.vedette.plist" 2>/dev/null || true
 }
 if command -v jbroot >/dev/null 2>&1; then
-    migrate_prefs "$(jbroot)/var/mobile/Library/Preferences"
+    organize_folder "$(jbroot)/var/mobile/Library/Preferences"
+    cleanup_old_caches "$(jbroot)"
+else
+    organize_folder /var/mobile/Library/Preferences
 fi
-migrate_prefs /var/mobile/Library/Preferences
+# Earlier builds also wrote caches to the real rootfs.
+cleanup_old_caches ""
 # Resume is advisory. A control failure must never leave dpkg half-configured;
 # the journal stays on disk and the runtime reloads it on the next launch.
 if command -v jbroot >/dev/null 2>&1; then

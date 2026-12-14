@@ -402,6 +402,7 @@ static BOOL VDTGlobalSwitchOn(NSDictionary *prefs) {
     }
 
     // The CPU restore pass works from this snapshot of the old rules.
+    VDTEnsureDataDirectory(VDT_BACKUP_DIRECTORY);
     if (![fm copyItemAtPath:PREFS_PATH toPath:PREFS_PATH_TMP error:&error]) {
         [self presentNoticeWithTitle:VDTLoc(self.class, @"Reset failed") message:error.localizedDescription];
         VDTHaptic(UINotificationFeedbackTypeError);

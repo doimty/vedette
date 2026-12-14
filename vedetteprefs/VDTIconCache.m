@@ -32,7 +32,7 @@ static dispatch_queue_t VDTIconQueue(void) {
 }
 
 static NSString *VDTIconDirectory(void) {
-    return [VDT_DATA_DIRECTORY stringByAppendingPathComponent:@"icons"];
+    return VDT_CACHE_DIRECTORY(@"icons");
 }
 
 static NSString *VDTOSBuild(void) {
@@ -100,7 +100,7 @@ static NSMutableDictionary<NSString *, NSString *> *VDTIconIndex(BOOL *dirty) {
 static void VDTIconWriteIndex(NSDictionary *index) {
     NSString *dir = VDTIconDirectory();
     if (!dir) return;
-    [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    VDTEnsureDataDirectory(dir);
     NSData *data = [NSPropertyListSerialization dataWithPropertyList:@{@"schema": @(VDT_ICON_CACHE_SCHEMA),
         @"build": VDTOSBuild(), @"stamps": index} format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
     // A failed write only costs the next open a render.
@@ -151,8 +151,7 @@ void VDTIconCacheLoad(NSArray<NSString *> *bundleIdentifiers, CGFloat scale,
                     icon = [UIImage _applicationIconImageForBundleIdentifier:identifier format:0 scale:scale];
                     NSData *png = icon ? UIImagePNGRepresentation(icon) : nil;
                     if (png && stamp.length && file) {
-                        [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES
-                            attributes:nil error:nil];
+                        VDTEnsureDataDirectory(dir);
                         if ([png writeToFile:file options:NSDataWritingAtomic error:nil]) {
                             index[identifier] = stamp;
                             dirty = YES;

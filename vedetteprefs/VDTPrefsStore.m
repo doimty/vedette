@@ -23,6 +23,7 @@ BOOL VDTWritePreferences(NSDictionary *prefs) {
     NSData *data = [NSPropertyListSerialization dataWithPropertyList:prefs
         format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
     if (!data || data.length > VDT_PREFS_SIZE_LIMIT) return NO;
+    if (!VDTEnsureDataDirectory(VDT_DATA_DIRECTORY)) return NO;
     if (![data writeToFile:PREFS_PATH options:NSDataWritingAtomic error:nil]) return NO;
     CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
                                          (CFStringRef)PREFS_CHANGED_NN, NULL, NULL, YES);

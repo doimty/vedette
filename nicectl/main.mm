@@ -56,6 +56,7 @@ static int cpuRestoreForRemoval(void) {
     // No saved rules means Vedette cannot have applied a CPU limit.
     if (![fm fileExistsAtPath:prefs]) return 0;
     [fm removeItemAtPath:snapshot error:nil];
+    VDTEnsureDataDirectory(VDT_BACKUP_DIRECTORY);
     if (![fm copyItemAtPath:prefs toPath:snapshot error:nil]) return EIO;
     if (notify_post(RESTORE_ALL_MONITORS_NN.UTF8String) != NOTIFY_STATUS_OK) {
         [fm removeItemAtPath:snapshot error:nil];

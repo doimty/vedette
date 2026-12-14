@@ -12,7 +12,7 @@ NSString *const VDTListDiskCacheExtensions = @"extensions";
 #pragma mark - Paths
 
 static NSString *VDTListDiskCacheDirectory(void) {
-    return [VDT_DATA_DIRECTORY stringByAppendingPathComponent:@"lists"];
+    return VDT_CACHE_DIRECTORY(@"lists");
 }
 
 // Plain lowercase names only, so a name can never leave the lists directory.
@@ -168,7 +168,7 @@ id VDTListDiskCacheRead(NSString *name, NSDictionary **fingerprint, BOOL *reloca
 
 #pragma mark - Write
 
-// One serial queue owns every write, last-error.txt and the pending writes.
+// One serial queue owns every write, logs/list-cache-error.txt and the pending writes.
 static dispatch_queue_t VDTListDiskCacheQueue(void) {
     static dispatch_queue_t queue;
     static dispatch_once_t once;
@@ -191,19 +191,18 @@ static NSError *VDTListDiskCacheError(NSString *description) {
         userInfo:@{NSLocalizedDescriptionKey: description}];
 }
 
-// Queue only. NSLog plus the most recent failure in last-error.txt (replaced,
+// Queue only. NSLog plus the most recent failure in logs/list-cache-error.txt (replaced,
 // not appended, so it stays tiny). A successful write leaves the file alone.
 static void VDTListDiskCacheReport(NSString *name, NSString *step, NSString *path, NSError *error) {
     NSString *line = [NSString stringWithFormat:@"%@ cache %@: %@ %@: %@\n",
         [[NSISO8601DateFormatter new] stringFromDate:[NSDate date]], name ?: @"?", step, path ?: @"-",
         error.description ?: @"(no error)"];
     NSLog(@"[Vedette] list cache: %@", [line stringByTrimmingCharactersInSet:NSCharacterSet.newlineCharacterSet]);
-    NSString *directory = VDTListDiskCacheDirectory();
+    NSString *directory = VDT_LOGS_DIRECTORY;
     if (!directory) return;
     NSError *logError = nil;
-    if (![[NSFileManager defaultManager] createDirectoryAtPath:directory withIntermediateDirectories:YES
-            attributes:nil error:&logError] ||
-        ![line writeToFile:[directory stringByAppendingPathComponent:@"last-error.txt"] atomically:YES
+    if (!VDTEnsureDataDirectory(directory) ||
+        ![line writeToFile:[directory stringByAppendingPathComponent:@"list-cache-error.txt"] atomically:YES
             encoding:NSUTF8StringEncoding error:&logError])
         NSLog(@"[Vedette] list cache: cannot record last error: %@", logError);
 }
@@ -213,8 +212,7 @@ static BOOL VDTListDiskCacheStore(NSString *name, NSString *path, NSData *data) 
     NSError *error = nil;
     NSString *directory = path.stringByDeletingLastPathComponent;
     BOOL stored = NO;
-    if (![[NSFileManager defaultManager] createDirectoryAtPath:directory
-            withIntermediateDirectories:YES attributes:nil error:&error])
+    if (!VDTEnsureDataDirectory(directory))
         VDTListDiskCacheReport(name, @"cannot create", directory, error);
     else if (![data writeToFile:path options:NSDataWritingAtomic error:&error])
         VDTListDiskCacheReport(name, @"cannot write", path, error);
