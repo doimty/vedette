@@ -33,7 +33,7 @@
 // recursively enumerates /System/Library/(Private)Frameworks for .xpc bundles
 // and lists /usr/{libexec,bin,sbin}: seconds on device, and paid again on
 // every cold Settings launch. The result is cached in its own file,
-// Caches/com.doimty.vedette/lists/daemons.plist (VDTListDiskCache), together
+// Preferences/com.doimty.vedette/lists/daemons.plist (VDTListDiskCache), together
 // with a cheap fingerprint of its sources; a matching fingerprint skips the
 // scan entirely. Pull to refresh always rescans. The pre-lists cache
 // (com.doimty.vedette/daemon-list.plist) is never read.

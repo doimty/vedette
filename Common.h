@@ -43,6 +43,14 @@ static inline NSString *VDTPrefsPathTmp(void) {
     return path;
 }
 
+// Vedette's own folder next to its settings plist (jbroot on RootHide, so
+// runningboardd, Preferences and vedette-nicectl all resolve the same path;
+// the real rootfs Caches is not writable from runningboardd there).
+//   state/nice, state/resource  root-owned engine journals and receipts
+//   lists/, icons/              settings-side list and icon caches
+#define VDT_DATA_DIRECTORY jbroot(@"/var/mobile/Library/Preferences/com.doimty.vedette")
+#define VDT_STATE_ROOT_DIRECTORY(name) [[VDT_DATA_DIRECTORY stringByAppendingPathComponent:@"state"] stringByAppendingPathComponent:(name)]
+
 #define PREFS_PATH VDTPrefsPath()
 #define PREFS_PATH_TMP VDTPrefsPathTmp()
 #define PREFS_PATH_LEGACY VDTLegacyPrefsPath()

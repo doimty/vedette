@@ -12,8 +12,7 @@ NSString *const VDTListDiskCacheExtensions = @"extensions";
 #pragma mark - Paths
 
 static NSString *VDTListDiskCacheDirectory(void) {
-    NSString *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
-    return caches.length ? [caches stringByAppendingPathComponent:@"com.doimty.vedette/lists"] : nil;
+    return [VDT_DATA_DIRECTORY stringByAppendingPathComponent:@"lists"];
 }
 
 // Plain lowercase names only, so a name can never leave the lists directory.
@@ -231,7 +230,7 @@ BOOL VDTListDiskCacheWrite(NSString *name, NSDictionary *fingerprint, id records
     dispatch_sync(VDTListDiskCacheQueue(), ^{
         NSString *path = VDTListDiskCachePath(name);
         if (!path) {
-            VDTListDiskCacheReport(name, @"no cache path", nil, VDTListDiskCacheError(@"Caches directory unavailable"));
+            VDTListDiskCacheReport(name, @"no cache path", nil, VDTListDiskCacheError(@"Vedette folder unavailable"));
             return;
         }
         // This attempt supersedes any older failed one, even if it fails itself.

@@ -42,14 +42,16 @@ NSString *VDTNiceRuleKey(VDTConfigType type, NSString *identifier) {
         [identifier rangeOfString:[NSString stringWithFormat:@"%C", (unichar)0]].location != NSNotFound) return nil;
     return [NSString stringWithFormat:@"%lu:%@", (unsigned long)type, identifier];
 }
-// Fixed rootfs paths (no jbroot, no NSSearchPath): runningboardd (root) and
-// Preferences (mobile) must agree. state/ is created root:wheel 0755 by the
-// root writer (VDTNiceStoreOpen). Only recovery consults the legacy paths.
+// In Vedette's settings folder under jbroot: on RootHide, runningboardd cannot
+// create anything in the real /var/mobile/Library/Caches, so the store never
+// opened and nice neither applied nor published. state/ is created root:wheel
+// 0755 by the root writer (VDTNiceStoreOpen). Only recovery consults the
+// legacy paths.
 NSString *VDTNiceStateDirectory(void) {
 #ifdef VDT_TEST_STATE_DIRECTORY
     return VDT_TEST_STATE_DIRECTORY(@"nice");
 #else
-    return @"/var/mobile/Library/Caches/com.doimty.vedette/state/nice";
+    return VDT_STATE_ROOT_DIRECTORY(@"nice");
 #endif
 }
 NSString *VDTNiceBootToken(void) {

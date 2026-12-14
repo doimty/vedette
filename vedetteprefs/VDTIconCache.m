@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Vedette contributors.
 // SPDX-License-Identifier: GPL-3.0-only
 #import "VDTIconCache.h"
+#import "../Common.h"
 #import <sys/stat.h>
 #import <sys/sysctl.h>
 
@@ -31,8 +32,7 @@ static dispatch_queue_t VDTIconQueue(void) {
 }
 
 static NSString *VDTIconDirectory(void) {
-    NSString *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
-    return caches.length ? [caches stringByAppendingPathComponent:@"com.doimty.vedette/icons"] : nil;
+    return [VDT_DATA_DIRECTORY stringByAppendingPathComponent:@"icons"];
 }
 
 static NSString *VDTOSBuild(void) {

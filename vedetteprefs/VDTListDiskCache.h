@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #import <Foundation/Foundation.h>
 
-// Persistent list caches under the mobile user's Caches, one file per list so
+// Persistent list caches in Vedette's settings folder (VDT_DATA_DIRECTORY), one file per list so
 // no list can overwrite another:
-//   Caches/com.doimty.vedette/lists/<name>.plist    {fingerprint, records, jbroot}
-//   Caches/com.doimty.vedette/lists/last-error.txt  the most recent write failure
+//   Preferences/com.doimty.vedette/lists/<name>.plist    {fingerprint, records, jbroot}
+//   Preferences/com.doimty.vedette/lists/last-error.txt  the most recent write failure
 // Each file is capped at VDT_LIST_DISK_CACHE_LIMIT, for reads and writes. The
 // owner defines its fingerprint and validates its records; this module only
 // stores them and follows a RootHide jbroot rename (.jbroot-<hex> changes on
