@@ -11,7 +11,7 @@ organize_folder() {
     prefs="$1"
     dir="$prefs/com.doimty.vedette"
     owner="$(stat -c '%u:%g' "$prefs" 2>/dev/null || stat -f '%u:%g' "$prefs" 2>/dev/null || echo 501:501)"
-    for sub in "" cache cache/lists cache/icons backup logs; do
+    for sub in "" cache cache/lists backup logs; do
         target="$dir${sub:+/$sub}"
         if [ ! -d "$target" ]; then
             mkdir -p "$target" && chown "$owner" "$target" && chmod 0755 "$target" || true
@@ -31,6 +31,8 @@ organize_folder() {
     for old in lists icons; do
         [ -d "$dir/$old" ] && rm -rf "$dir/$old"
     done
+    # Icons now live in cache/icons.pack + cache/icons.plist, not one file each.
+    rm -rf "$dir/cache/icons" 2>/dev/null || true
     if [ ! -e "$dir/settings.plist" ]; then
         for old in "$prefs/com.doimty.vedette.plist" "$prefs/com.udevs.vedette.plist"; do
             [ -f "$old" ] || continue

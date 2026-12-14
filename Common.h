@@ -20,7 +20,8 @@
 //   com.doimty.vedette/
 //     settings.plist                  all rules (one atomic snapshot)
 //     state/nice, state/resource      root-owned engine journals and receipts
-//     cache/lists, cache/icons        settings-side list and icon caches
+//     cache/lists, cache/icons.pack   settings-side list and icon caches
+//     cache/icons.plist               icon index
 //     backup/restore-snapshot.plist   rules snapshot for reset / removal
 //     logs/                           diagnostics (probe marker)
 // The folder and every subfolder except state/ belong to mobile.
