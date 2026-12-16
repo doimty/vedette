@@ -5,7 +5,7 @@ import hashlib,io,json,plistlib,subprocess,sys,tarfile,tempfile
 from inspect_release_macho import inspect
 from verify_nice_tool import verify_tool
 ROOT=Path(__file__).resolve().parents[1]
-VERSION='1.2.5'
+VERSION='1.2.6'
 DESCRIPTION='按应用与守护进程独立管理 CPU 限制和 nice 调度优先级，支持内存上限及回收优先级规则'
 
 def read_archive(deb,area):
@@ -29,7 +29,7 @@ def verify(deb,scheme):
     fields={k:v.strip() for k,v in fields.items()}
     expected={'Package':'com.doimty.vedette','Version':VERSION,'Description':DESCRIPTION,
         'Architecture':'iphoneos-arm64' if scheme=='rootless' else 'iphoneos-arm64e',
-        'Maintainer':'doimty','Author':'doimty','Conflicts':'com.udevs.vedette','Replaces':'com.udevs.vedette',
+        'Maintainer':'doimty','Author':'doimty','Conflicts':'com.udevs.vedette, com.crctdd.dasx, cn.zqbb.stopautolaunchapps','Replaces':'com.udevs.vedette, com.crctdd.dasx',
         'Icon':'https://doimty.github.io/icons/com.doimty.vedette.png','Depiction':'https://doimty.github.io/depictions/com.doimty.vedette/'}
     for key,value in expected.items():assert fields[key]==value,(key,fields.get(key))
     deps='firmware (>= 15.0), roothide, preferenceloader, mobilesubstrate (>= 0.9.5000), com.opa334.altlist'
@@ -42,7 +42,7 @@ def verify(deb,scheme):
         folder='layout-rootless' if scheme=='rootless' and hook!='postrm' else 'layout'
         assert control[hook]==(ROOT/folder/'DEBIAN'/hook).read_bytes(),hook
         assert control_meta[hook]['mode']=='0o755'
-    assert plistlib.loads(files[prefix+'Library/MobileSubstrate/DynamicLibraries/Vedette.plist'])=={'Filter':{'Bundles':['com.apple.Security']}}
+    assert plistlib.loads(files[prefix+'Library/MobileSubstrate/DynamicLibraries/Vedette.plist'])=={'Filter':{'Bundles':['com.apple.Security'],'Executables':['dasd','SpringBoard']}}
     names=['Library/MobileSubstrate/DynamicLibraries/Vedette.dylib','Library/PreferenceBundles/VedettePrefs.bundle/VedettePrefs','usr/libexec/vedette-nicectl']
     info={}
     with tempfile.TemporaryDirectory() as td:

@@ -425,3 +425,6 @@
 "No response" = "No response";
 "The background writer (runningboardd) last published a result for older saved settings, so this rule has not been applied yet. Tap Check / retry nice to ask it to reload." = "The background writer (runningboardd) last published a result for older saved settings, so this rule has not been applied yet. Tap Check / retry nice to ask it to reload.";
 "No new result arrived after this change. The background writer may not have received it; earlier readbacks are not a confirmation." = "No new result arrived after this change. The background writer may not have received it; earlier readbacks are not a confirmation.";
+
+"Block background prewarm" = "Block background prewarm";
+"Only individually enabled rules are applied. Turning this off keeps your saved rules. Blocking background prewarm stops the system from launching third-party apps ahead of time; background downloads and Live Activities may also be held back." = "Only individually enabled rules are applied. Turning this off keeps your saved rules. Blocking background prewarm stops the system from launching third-party apps ahead of time; background downloads and Live Activities may also be held back.";

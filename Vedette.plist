@@ -3,5 +3,9 @@
 		Bundles = (
 			"com.apple.Security",
 		);
+		Executables = (
+			"dasd",
+			"SpringBoard",
+		);
 	};
 }

@@ -105,6 +105,8 @@ else
     echo 'Vedette: cannot resolve nice control path; continuing package configuration.' >&2
 fi
 
+# Prewarm guard lives in dasd; restart it so the new dylib loads (launchd relaunches it).
+killall -9 dasd 2>/dev/null || true
 echo "Killing runningboardd..."
 killall -9 runningboardd || true
 

@@ -5,7 +5,7 @@ import plistlib,subprocess,unittest
 from extension_projection import projected_bytes
 from formal_delta import FORMAL_VERSION
 from ui_polish_delta import without_newer_layers as without_backup  # UI polish, then backup
-CANDIDATE_VERSION='1.2.5'
+CANDIDATE_VERSION='1.2.6'
 assert FORMAL_VERSION=='1.1.14-4'
 ROOT=Path(__file__).resolve().parents[1]
 BASE='4ac149755d093995ce2b14f7971d8299d4df41ce'
@@ -15,8 +15,8 @@ def parse(text):
 def require_ids(control,info):
     assert control['Package']=='com.doimty.vedette'
     assert control['Version']==CANDIDATE_VERSION
-    assert control['Conflicts']=='com.udevs.vedette'
-    assert control['Replaces']=='com.udevs.vedette'
+    assert control['Conflicts']=='com.udevs.vedette, com.crctdd.dasx, cn.zqbb.stopautolaunchapps'
+    assert control['Replaces']=='com.udevs.vedette, com.crctdd.dasx'
     assert control['Maintainer']=='doimty'
     assert control['Author']=='doimty'
     assert info['CFBundleIdentifier']=='com.doimty.vedetteprefs'

@@ -425,3 +425,6 @@
 "No response" = "无响应";
 "The background writer (runningboardd) last published a result for older saved settings, so this rule has not been applied yet. Tap Check / retry nice to ask it to reload." = "后台写入端（runningboardd）最近发布的结果仍基于旧设置，这条规则尚未生效。点「检查 / 重试 nice」可让它重新加载。";
 "No new result arrived after this change. The background writer may not have received it; earlier readbacks are not a confirmation." = "更改后没有收到新的结果，后台写入端可能没有收到这次更改；之前的读回不能作为确认。";
+
+"Block background prewarm" = "阻止后台预热";
+"Only individually enabled rules are applied. Turning this off keeps your saved rules. Blocking background prewarm stops the system from launching third-party apps ahead of time; background downloads and Live Activities may also be held back." = "仅应用单独启用的规则。关闭总开关不会删除已保存的配置。阻止后台预热会拦截系统提前在后台拉起第三方 App，后台下载和实时活动也可能受影响。";

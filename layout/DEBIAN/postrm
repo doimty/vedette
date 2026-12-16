@@ -1,5 +1,7 @@
 #!/bin/bash
 
+# Prewarm guard lives in dasd; restart it so the dylib is unloaded (launchd relaunches it).
+killall -9 dasd 2>/dev/null || true
 echo "Killing runningboardd..."
 killall -9 runningboardd || true
 

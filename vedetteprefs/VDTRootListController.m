@@ -31,6 +31,7 @@
 @interface VDTRootListController () <UIDocumentPickerDelegate> {
     PSSpecifier *_heroSpecifier;
     PSSpecifier *_enabledSpecifier;
+    PSSpecifier *_prewarmSpecifier;
     PSSpecifier *_exportSpecifier;
     NSArray<PSSpecifier *> *_ruleLinks;
     VDTNavChrome *_chrome;
@@ -149,6 +150,21 @@ static BOOL VDTGlobalSwitchOn(NSDictionary *prefs) {
         _enabledSpecifier = tweakEnabledSpec;
         [rootSpecifiers addObject:tweakEnabledSpec];
 
+        // Prewarm guard (merged from DasX): hooks exist only on iOS 15-17, so
+        // the row is shown only there. It shares the global card.
+        NSInteger osMajor = NSProcessInfo.processInfo.operatingSystemVersion.majorVersion;
+        if (osMajor >= 15 && osMajor <= 17) {
+            [tweakEnabledGroupSpec setProperty:VDTLoc(self.class, @"Only individually enabled rules are applied. Turning this off keeps your saved rules. Blocking background prewarm stops the system from launching third-party apps ahead of time; background downloads and Live Activities may also be held back.") forKey:@"footerText"];
+            PSSpecifier *prewarmSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Block background prewarm") target:self set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:) detail:nil cell:PSSwitchCell edit:nil];
+            [prewarmSpec setProperty:VDTLoc(self.class, @"Block background prewarm") forKey:@"label"];
+            [prewarmSpec setProperty:@"prewarmBlockEnabled" forKey:@"key"];
+            [prewarmSpec setProperty:@YES forKey:@"default"];
+            [prewarmSpec setProperty:VEDETTE_IDENTIFIER forKey:@"defaults"];
+            [prewarmSpec setProperty:PREFS_CHANGED_NN forKey:@"PostNotification"];
+            _prewarmSpecifier = prewarmSpec;
+            [rootSpecifiers addObject:prewarmSpec];
+        }
+
         // Rules
         PSSpecifier *manageGroupSpec = [PSSpecifier preferenceSpecifierNamed:VDTLoc(self.class, @"Process rules") target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
         [manageGroupSpec setProperty:VDTLoc(self.class, @"Enabled rules are listed first. Status shows saved settings, not live activity.") forKey:@"footerText"];
@@ -246,8 +262,17 @@ static BOOL VDTGlobalSwitchOn(NSDictionary *prefs) {
     [_heroSpecifier setProperty:@(status) forKey:@"heroStatus"];
     [_heroSpecifier setProperty:@(total) forKey:@"heroRuleCount"];
     [_enabledSpecifier setProperty:VDTTile(@"power", globalOn ? VDTToneAccent : VDTToneMuted, VDTTileSide) forKey:@"iconImage"];
+    NSMutableArray<PSSpecifier *> *refresh = [NSMutableArray arrayWithObjects:_heroSpecifier, _enabledSpecifier, nil];
+    if (_prewarmSpecifier) {
+        id prewarm = prefs[@"prewarmBlockEnabled"];
+        BOOL prewarmOn = !prewarm || ([prewarm respondsToSelector:@selector(boolValue)] && [prewarm boolValue]);
+        [_prewarmSpecifier setProperty:VDTTile(@"moon.zzz.fill", globalOn && prewarmOn ? VDTToneAccent : VDTToneMuted, VDTTileSide) forKey:@"iconImage"];
+        // The global switch also pauses the guard, so the row follows it.
+        [_prewarmSpecifier setProperty:@(globalOn) forKey:@"enabled"];
+        [refresh addObject:_prewarmSpecifier];
+    }
     if (!reload || !self.isViewLoaded) return;
-    for (PSSpecifier *specifier in [@[_heroSpecifier, _enabledSpecifier] arrayByAddingObjectsFromArray:_ruleLinks ?: @[]])
+    for (PSSpecifier *specifier in [refresh arrayByAddingObjectsFromArray:_ruleLinks ?: @[]])
         if ([_specifiers containsObject:specifier]) [self reloadSpecifier:specifier animated:NO];
 }
 
