@@ -16,10 +16,16 @@ INSTALL_TARGET_PROCESSES = SpringBoard
 
 include $(THEOS)/makefiles/common.mk
 
-TWEAK_NAME = Vedette
+TWEAK_NAME = Vedette VedettePrewarm
 
-Vedette_FILES = $(wildcard *.xm) $(wildcard *.mm) $(wildcard *.c)
+Vedette_FILES = $(wildcard *.xm) $(filter-out VDTPrewarmGuard.mm,$(wildcard *.mm)) $(wildcard *.c)
 Vedette_CFLAGS = -fobjc-arc -I$(THEOS_PROJECT_DIR)
+
+# 1.2.7: the prewarm guard is its own small dylib with DasX's filter (dasd +
+# SpringBoard), so the main Vedette dylib is no longer loaded into dasd.
+VedettePrewarm_FILES = VDTPrewarmGuard.mm
+VedettePrewarm_CFLAGS = -fobjc-arc -I$(THEOS_PROJECT_DIR) -fno-ptrauth-objc-class-ro
+VedettePrewarm_FRAMEWORKS = Foundation
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 SUBPROJECTS += vedetteprefs nicectl

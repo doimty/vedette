@@ -5,7 +5,7 @@ import hashlib,io,json,plistlib,subprocess,sys,tarfile,tempfile
 from inspect_release_macho import inspect
 from verify_nice_tool import verify_tool
 ROOT=Path(__file__).resolve().parents[1]
-VERSION='1.2.6-1'
+VERSION='1.2.7'
 DESCRIPTION='按应用与守护进程独立管理 CPU 限制和 nice 调度优先级，支持内存上限及回收优先级规则'
 
 def read_archive(deb,area):
@@ -42,8 +42,9 @@ def verify(deb,scheme):
         folder='layout-rootless' if scheme=='rootless' and hook!='postrm' else 'layout'
         assert control[hook]==(ROOT/folder/'DEBIAN'/hook).read_bytes(),hook
         assert control_meta[hook]['mode']=='0o755'
-    assert plistlib.loads(files[prefix+'Library/MobileSubstrate/DynamicLibraries/Vedette.plist'])=={'Filter':{'Bundles':['com.apple.Security'],'Executables':['dasd','SpringBoard']}}
-    names=['Library/MobileSubstrate/DynamicLibraries/Vedette.dylib','Library/PreferenceBundles/VedettePrefs.bundle/VedettePrefs','usr/libexec/vedette-nicectl']
+    assert plistlib.loads(files[prefix+'Library/MobileSubstrate/DynamicLibraries/Vedette.plist'])=={'Filter':{'Bundles':['com.apple.Security']}}
+    assert plistlib.loads(files[prefix+'Library/MobileSubstrate/DynamicLibraries/VedettePrewarm.plist'])=={'Filter':{'Bundles':['com.apple.dasd','com.apple.springboard'],'Executables':['dasd','SpringBoard']}}
+    names=['Library/MobileSubstrate/DynamicLibraries/Vedette.dylib','Library/MobileSubstrate/DynamicLibraries/VedettePrewarm.dylib','Library/PreferenceBundles/VedettePrefs.bundle/VedettePrefs','usr/libexec/vedette-nicectl']
     info={}
     with tempfile.TemporaryDirectory() as td:
         for name in names:

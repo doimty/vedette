@@ -1,0 +1,12 @@
+{
+	Filter = {
+		Bundles = (
+			"com.apple.dasd",
+			"com.apple.springboard",
+		);
+		Executables = (
+			"dasd",
+			"SpringBoard",
+		);
+	};
+}
