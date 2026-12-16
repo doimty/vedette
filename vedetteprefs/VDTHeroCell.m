@@ -24,6 +24,7 @@ PSSpecifier *VDTHeroSpecifier(void) {
 @property (nonatomic, strong) UIStackView *outer;
 @property (nonatomic, strong) UIStackView *titleRow;
 @property (nonatomic) VDTTone statusTone;
+@property (nonatomic) BOOL vdtPaused;
 @end
 
 @implementation VDTHeroCell
@@ -156,7 +157,7 @@ PSSpecifier *VDTHeroSpecifier(void) {
     UITraitCollection *traits = self.traitCollection;
     BOOL dark = traits.userInterfaceStyle == UIUserInterfaceStyleDark;
     self.iconShadow.layer.shadowColor = [VDTColorAccentStrong() resolvedColorWithTraitCollection:traits].CGColor;
-    self.iconShadow.layer.shadowOpacity = dark ? 0.40 : 0.25;
+    self.iconShadow.layer.shadowOpacity = (dark ? 0.40 : 0.25) * (self.vdtPaused ? 0.4 : 1);
     UIColor *dot = [VDTToneColor(self.statusTone) resolvedColorWithTraitCollection:traits];
     self.statusDot.backgroundColor = dot;
     self.statusDot.layer.shadowColor = dot.CGColor;
@@ -174,6 +175,10 @@ PSSpecifier *VDTHeroSpecifier(void) {
         case VDTHeroStatusEmpty: statusText = VDTLoc(self.class, @"No rules enabled"); self.statusTone = VDTToneNeutral; break;
     }
     self.statusLabel.text = statusText;
+    // Like libhooker's hero: the brand icon dims while Vedette is paused.
+    BOOL paused = status == VDTHeroStatusPaused;
+    self.vdtBrandIcon.alpha = paused ? 0.75 : 1;
+    self.vdtPaused = paused;
     self.countLabel.text = [NSString stringWithFormat:VDTLoc(self.class, @"%ld rules enabled"), (long)count];
     self.countLabel.hidden = count <= 0;
     [self updateLayoutForTraits];

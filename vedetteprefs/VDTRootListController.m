@@ -256,6 +256,7 @@ static BOOL VDTGlobalSwitchOn(NSDictionary *prefs) {
     for (PSSpecifier *link in _ruleLinks) {
         NSUInteger count = VDTListEnabledRuleCount((VDTConfigType)[[link propertyForKey:@"vdtCountType"] unsignedIntegerValue], prefs);
         [link setProperty:@(count) forKey:@"vdtCount"];
+        if (!reload) [link setProperty:@(count) forKey:@"vdtShownCount"];
         total += count;
     }
     VDTHeroStatus status = !globalOn ? VDTHeroStatusPaused : total ? VDTHeroStatusActive : VDTHeroStatusEmpty;
@@ -272,8 +273,47 @@ static BOOL VDTGlobalSwitchOn(NSDictionary *prefs) {
         [refresh addObject:_prewarmSpecifier];
     }
     if (!reload || !self.isViewLoaded) return;
-    for (PSSpecifier *specifier in [refresh arrayByAddingObjectsFromArray:_ruleLinks ?: @[]])
-        if ([_specifiers containsObject:specifier]) [self reloadSpecifier:specifier animated:NO];
+    // Like libhooker Configurator 1.5.8: never reload rows here. reloadSpecifier
+    // rebuilt the switch row being toggled and the hero, so the card flashed.
+    // Visible cells are updated in place with a short cross-dissolve instead.
+    PSTableCell *heroCell = [self vdtVisibleCellForSpecifier:_heroSpecifier];
+    if (heroCell) {
+        [UIView transitionWithView:heroCell.contentView duration:0.2
+            options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction
+            animations:^{ [heroCell refreshCellContentsWithSpecifier:self->_heroSpecifier]; } completion:nil];
+    }
+    for (PSSpecifier *specifier in refresh) {
+        if (specifier == _heroSpecifier) continue;
+        PSTableCell *cell = [self vdtVisibleCellForSpecifier:specifier];
+        if (!cell) continue;
+        UIImage *icon = [specifier propertyForKey:@"iconImage"];
+        if (icon && cell.imageView.image != icon) {
+            [UIView transitionWithView:cell.imageView duration:0.2
+                options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction
+                animations:^{ cell.imageView.image = icon; } completion:nil];
+        }
+        id enabled = [specifier propertyForKey:@"enabled"];
+        if (enabled && [cell respondsToSelector:@selector(setCellEnabled:)]) {
+            BOOL on = [enabled boolValue];
+            [UIView animateWithDuration:0.2 delay:0 options:UIViewAnimationOptionAllowUserInteraction
+                animations:^{ [cell setCellEnabled:on]; cell.contentView.alpha = on ? 1 : 0.5; } completion:nil];
+        }
+    }
+    // Rule counts only change on sub-pages; refresh a link only when its count moved.
+    for (PSSpecifier *link in _ruleLinks) {
+        NSNumber *shown = [link propertyForKey:@"vdtShownCount"];
+        NSNumber *count = [link propertyForKey:@"vdtCount"];
+        if (shown && [shown isEqual:count]) continue;
+        [link setProperty:count forKey:@"vdtShownCount"];
+        if ([_specifiers containsObject:link]) [self reloadSpecifier:link animated:NO];
+    }
+}
+
+- (PSTableCell *)vdtVisibleCellForSpecifier:(PSSpecifier *)specifier {
+    if (!specifier || ![_specifiers containsObject:specifier]) return nil;
+    NSIndexPath *indexPath = [self indexPathForSpecifier:specifier];
+    UITableViewCell *cell = indexPath ? [self.table cellForRowAtIndexPath:indexPath] : nil;
+    return [cell isKindOfClass:PSTableCell.class] ? (PSTableCell *)cell : nil;
 }
 
 - (void)applyVersionToHero {
@@ -365,6 +405,11 @@ static BOOL VDTGlobalSwitchOn(NSDictionary *prefs) {
     // PSListController may omit optional willDisplayCell on iOS 15.
     UITableViewCell *cell = [super tableView:tableView cellForRowAtIndexPath:indexPath];
     [self decorateCell:cell atIndexPath:indexPath tableView:tableView];
+    // The prewarm row follows the global switch (dimmed like libhooker's disabled rows).
+    if (_prewarmSpecifier && [self specifierAtIndexPath:indexPath] == _prewarmSpecifier) {
+        id enabled = [_prewarmSpecifier propertyForKey:@"enabled"];
+        cell.contentView.alpha = (!enabled || [enabled boolValue]) ? 1 : 0.5;
+    }
     return cell;
 }
 
