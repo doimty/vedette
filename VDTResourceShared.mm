@@ -14,7 +14,7 @@ static BOOL resourceBoolean(id value, BOOL fallback) {
     return value ? ([value isKindOfClass:NSNumber.class] &&
         CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID() && [value boolValue]) : fallback;
 }
-// Sibling of the nice store under the same root-owned state/ directory.
+// Sibling of the nice store under jbroot:/var/root/com.doimty.vedette/state.
 NSString *VDTResourceStateDirectory(void) {
 #ifdef VDT_TEST_STATE_DIRECTORY
     return VDT_TEST_STATE_DIRECTORY(@"resource");

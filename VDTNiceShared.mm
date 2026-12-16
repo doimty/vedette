@@ -42,11 +42,10 @@ NSString *VDTNiceRuleKey(VDTConfigType type, NSString *identifier) {
         [identifier rangeOfString:[NSString stringWithFormat:@"%C", (unichar)0]].location != NSNotFound) return nil;
     return [NSString stringWithFormat:@"%lu:%@", (unsigned long)type, identifier];
 }
-// In Vedette's settings folder under jbroot: on RootHide, runningboardd cannot
-// create anything in the real /var/mobile/Library/Caches, so the store never
-// opened and nice neither applied nor published. state/ is created root:wheel
-// 0755 by the root writer (VDTNiceStoreOpen). Only recovery consults the
-// legacy paths.
+// The engine journal lives under jbroot:/var/root/com.doimty.vedette/state
+// so re-jailbreak ownership changes in Preferences cannot block root writes.
+// The root writer creates missing directories as root:wheel 0755. Recovery
+// also checks the former Preferences state and /var/tmp locations.
 NSString *VDTNiceStateDirectory(void) {
 #ifdef VDT_TEST_STATE_DIRECTORY
     return VDT_TEST_STATE_DIRECTORY(@"nice");

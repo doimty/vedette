@@ -1,7 +1,8 @@
 #!/bin/bash
 set -u
 # One-time move into Vedette's single folder:
-#   Preferences/com.doimty.vedette/{settings.plist,state,cache,backup,logs}
+#   Preferences/com.doimty.vedette/{settings.plist,cache,backup,logs}
+# Engine state: var/root/com.doimty.vedette/state/{nice,resource} (root only).
 # Rules come from com.doimty.vedette.plist (1.1.15-1.2.5) or, failing that,
 # com.udevs.vedette.plist; the source is kept as *.migrated and an existing
 # settings.plist is never overwritten. Caches and the old reset snapshot are
@@ -17,16 +18,6 @@ organize_folder() {
             mkdir -p "$target" && chown "$owner" "$target" && chmod 0755 "$target" || true
         fi
     done
-    # Engine journals: the root writer refuses a state/ that is not root-owned
-    # (VDTNiceStoreOpen), so create it, or repair one a permission tool handed
-    # to mobile, as root:wheel 0755. Files inside keep their own checks.
-    for sub in state state/nice state/resource; do
-        target="$dir/$sub"
-        [ -L "$target" ] && rm -f "$target"
-        mkdir -p "$target" && chown root:wheel "$target" && chmod 0755 "$target" || true
-    done
-    find "$dir/state/nice" "$dir/state/resource" -maxdepth 1 -type f ! -user 0 \
-        -exec chown root:wheel {} + 2>/dev/null || true
     # 1.2.5 test builds put list/icon caches straight into the folder.
     for old in lists icons; do
         [ -d "$dir/$old" ] && rm -rf "$dir/$old"
@@ -52,6 +43,36 @@ organize_folder() {
     fi
     [ -f "$prefs/com.udevs.vedette.marker.plist" ] && mv -f "$prefs/com.udevs.vedette.marker.plist" "$dir/logs/probe-marker.plist" || true
 }
+# Engine journals live in a root-only folder, var/root/com.doimty.vedette/state.
+# Under Preferences a re-jailbreak handed state/ back to mobile and the root
+# writer (VDTNiceStoreOpen) refused it, so nice and resource silently stopped.
+# Old Preferences state is moved over once (an existing new file wins), then
+# removed. The runtime also repairs ownership of its own state root.
+setup_state() {
+    root="$1"
+    new="$root/var/root/com.doimty.vedette/state"
+    old="$root/var/mobile/Library/Preferences/com.doimty.vedette/state"
+    for target in "$root/var/root/com.doimty.vedette" "$new" "$new/nice" "$new/resource"; do
+        [ -L "$target" ] && rm -f "$target"
+        mkdir -p "$target" && chown root:wheel "$target" && chmod 0755 "$target" || true
+    done
+    for kind in nice resource; do
+        [ -d "$old/$kind" ] && [ ! -L "$old/$kind" ] || continue
+        for name in journal.plist status.plist restore-request.plist; do
+            src="$old/$kind/$name"
+            [ -f "$src" ] && [ ! -L "$src" ] || continue
+            [ -e "$new/$kind/$name" ] || mv -f "$src" "$new/$kind/$name" || true
+        done
+    done
+    for kind in nice resource; do
+        for name in journal.plist restore-request.plist; do
+            f="$new/$kind/$name"; [ -f "$f" ] && [ ! -L "$f" ] && chown root:wheel "$f" && chmod 0600 "$f" || true
+        done
+        f="$new/$kind/status.plist"; [ -f "$f" ] && [ ! -L "$f" ] && chown root:wheel "$f" && chmod 0644 "$f" || true
+    done
+    [ -L "$old" ] && rm -f "$old"
+    [ -d "$old" ] && rm -rf "$old" || true
+}
 cleanup_old_caches() {
     root="$1"
     old="$root/var/mobile/Library/Caches/com.doimty.vedette"
@@ -62,9 +83,11 @@ cleanup_old_caches() {
 }
 if command -v jbroot >/dev/null 2>&1; then
     organize_folder "$(jbroot)/var/mobile/Library/Preferences"
+    setup_state "$(jbroot)"
     cleanup_old_caches "$(jbroot)"
 else
     organize_folder /var/mobile/Library/Preferences
+    setup_state ""
 fi
 # Earlier builds also wrote caches to the real rootfs.
 cleanup_old_caches ""

@@ -14,17 +14,8 @@
 
 // Runtime-resolved paths for roothide compatibility.
 // jbroot() returns the original path on rootless, remapped path on roothide.
-//
-// Everything Vedette keeps lives in ONE folder (jbroot on RootHide, so
-// runningboardd, Preferences and vedette-nicectl all resolve the same path):
-//   com.doimty.vedette/
-//     settings.plist                  all rules (one atomic snapshot)
-//     state/nice, state/resource      root-owned engine journals and receipts
-//     cache/lists, cache/icons.pack   settings-side list and icon caches
-//     cache/icons.plist               icon index
-//     backup/restore-snapshot.plist   rules snapshot for reset / removal
-//     logs/                           diagnostics (probe marker)
-// The folder and every subfolder except state/ belong to mobile.
+// Settings, caches, backups and logs stay in the mobile-writable Preferences
+// folder; root-owned engine journals and receipts have a separate state root.
 static inline NSString *VDTDataDirectory(void) {
     static NSString *path;
     static dispatch_once_t once;
@@ -35,10 +26,19 @@ static inline NSString *VDTDataDirectory(void) {
 }
 #define VDT_DATA_DIRECTORY VDTDataDirectory()
 #define VDT_DATA_SUBPATH(component) [VDT_DATA_DIRECTORY stringByAppendingPathComponent:(component)]
-#define VDT_STATE_ROOT_DIRECTORY(name) [VDT_DATA_SUBPATH(@"state") stringByAppendingPathComponent:(name)]
 #define VDT_CACHE_DIRECTORY(name) [VDT_DATA_SUBPATH(@"cache") stringByAppendingPathComponent:(name)]
 #define VDT_BACKUP_DIRECTORY VDT_DATA_SUBPATH(@"backup")
 #define VDT_LOGS_DIRECTORY VDT_DATA_SUBPATH(@"logs")
+
+static inline NSString *VDTStateRootDirectory(void) {
+    static NSString *path;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        path = jbroot(@"/var/root/com.doimty.vedette/state");
+    });
+    return path;
+}
+#define VDT_STATE_ROOT_DIRECTORY(name) [VDTStateRootDirectory() stringByAppendingPathComponent:(name)]
 
 static inline NSString *VDTPrefsPath(void) {
     static NSString *path;
@@ -81,10 +81,9 @@ static inline NSString *VDTLegacyPrefsPath(void) {
 #define PREFS_PATH_PREVIOUS VDTPreviousPrefsPath()
 #define PREFS_PATH_LEGACY VDTLegacyPrefsPath()
 
-// Creates the Vedette folder and one mobile-owned subfolder (cache/<x>,
-// backup, logs). When a root process (runningboardd, nicectl) creates them,
-// they are handed to the owner of the Preferences directory so the settings
-// bundle can still write there. Never use it for state/ (root only).
+// Creates the Vedette Preferences folder and one mobile-owned subfolder
+// (cache/<x>, backup, logs). Root creators hand them to the Preferences owner
+// so the settings bundle can still write. Never use it for the state root.
 static inline BOOL VDTEnsureDataDirectory(NSString *directory) {
     NSFileManager *fm = [NSFileManager defaultManager];
     NSString *root = VDT_DATA_DIRECTORY;
