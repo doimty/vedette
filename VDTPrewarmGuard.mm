@@ -20,9 +20,10 @@
 #include <errno.h>
 #include <notify.h>
 #include <string.h>
-#import "Common.h"
+#include <roothide.h>
 
 #define VDT_PREWARM_KEY @"prewarmBlockEnabled"
+#define VDTPG_PREFS_CHANGED "com.udevs.vedette.prefschanged"
 #define VDTPG_PREFS_SIZE_LIMIT (2u * 1024u * 1024u)
 
 typedef void (^VDTPGLaunchCompletion)(BOOL success, NSError *error);
@@ -36,7 +37,7 @@ static BOOL vdtpgBool(id value, BOOL fallback) {
 static void vdtpgReload(void) {
     @autoreleasepool {
         BOOL active = YES;
-        NSString *path = PREFS_PATH;
+        NSString *path = jbroot(@"/var/mobile/Library/Preferences/com.doimty.vedette/settings.plist");
         NSDictionary *attributes = [[NSFileManager defaultManager] attributesOfItemAtPath:path error:nil];
         if ([attributes[NSFileType] isEqual:NSFileTypeRegular] &&
             [attributes[NSFileSize] unsignedLongLongValue] <= VDTPG_PREFS_SIZE_LIMIT) {
@@ -212,6 +213,22 @@ static unsigned int vdtpgInstallSpringBoard(void) {
                      (IMP)h_open, "v", "@@@@?", &o_open);
 }
 
+// 1.2.8: the constructor does exactly what DasX does (install hooks, nothing
+// else). 1.2.6/1.2.7 also resolved jbroot, read settings.plist and registered
+// a notification inside the dasd/SpringBoard constructor at boot, the only
+// load-time difference from DasX, and both black-screened an iOS 15 device
+// after a userspace reboot. Settings are now read after launch on a utility
+// queue; until then the guard stays on (its default).
+static void vdtpgStartSettings(void) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)),
+                   dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        vdtpgReload();
+        int token = 0;
+        notify_register_dispatch(VDTPG_PREFS_CHANGED, &token,
+                                 dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^(int t) { vdtpgReload(); });
+    });
+}
+
 __attribute__((constructor))
 static void VDTPrewarmGuardInit(void) {
     const char *process = getprogname();
@@ -221,10 +238,6 @@ static void VDTPrewarmGuardInit(void) {
     @autoreleasepool {
         NSInteger major = NSProcessInfo.processInfo.operatingSystemVersion.majorVersion;
         if (major < 15 || major > 17) return;
-        vdtpgReload();
-        int token = 0;
-        notify_register_dispatch(PREFS_CHANGED_NN.UTF8String, &token,
-                                 dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^(int t) { vdtpgReload(); });
         unsigned int expected = isDASD ? 11 : 1;
         unsigned int installed = isDASD ? vdtpgInstallDASD() : vdtpgInstallSpringBoard();
         if (installed != expected) {
@@ -232,4 +245,5 @@ static void VDTPrewarmGuardInit(void) {
                          process, installed, expected);
         }
     }
+    vdtpgStartSettings();
 }

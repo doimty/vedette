@@ -85,42 +85,6 @@ static int makeStoreDirectory(const char *path, int direct, int depth) {
     close(container); free(copy);
     return error;
 }
-// Root self-repair. A re-jailbreak or a permission tool can hand the store to
-// mobile; the root writer then could never open it again and nice/resource
-// would silently stop. Only root repairs, only through descriptors opened with
-// O_NOFOLLOW, only a real directory or a single-link regular file. Readers
-// (the settings bundle) never repair and keep the strict checks.
-static int repairDirectoryFD(int fd) {
-    if (geteuid() != 0) return 0;
-    struct stat s;
-    if (fstat(fd, &s)) return errno;
-    if (!S_ISDIR(s.st_mode)) return ENOTDIR;
-    if (s.st_uid == 0 && !(s.st_mode & 0022)) return 0;
-    if (s.st_uid != 0 && fchown(fd, 0, 0)) return errno;
-    if (fchmod(fd, 0755)) return errno;
-    return 0;
-}
-static int repairKnownFiles(int directoryFD) {
-    if (geteuid() != 0) return 0;
-    const char *names[] = {VDT_NICE_JOURNAL, VDT_NICE_STATUS, VDT_NICE_REQUEST};
-    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
-        int fd = openat(directoryFD, names[i], O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-        if (fd < 0) { if (errno == ENOENT) continue; return errno; }
-        struct stat s; int error = 0;
-        if (fstat(fd, &s)) error = errno;
-        else if (!S_ISREG(s.st_mode) || s.st_nlink != 1) error = EPERM;
-        else if (s.st_uid != 0 && fchown(fd, 0, 0)) error = errno;
-        else if ((s.st_mode & 07777) != expectedMode(names[i]) && fchmod(fd, expectedMode(names[i]))) error = errno;
-        close(fd);
-        if (error) return error;
-    }
-    return 0;
-}
-static int ownStateRoot(const char *parentPath) {
-    static const char suffix[] = "/com.doimty.vedette/state";
-    size_t n = strlen(parentPath), m = sizeof(suffix) - 1;
-    return n > m && !strcmp(parentPath + n - m, suffix);
-}
 int VDTNiceStoreOpen(const char *path, int create, VDTNiceStore *store) {
     if (!store) return EINVAL;
     *store = (VDTNiceStore){.parentFD = -1, .directoryFD = -1};
@@ -143,9 +107,6 @@ int VDTNiceStoreOpen(const char *path, int create, VDTNiceStore *store) {
         store->parentFD = open(copy, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     }
     if (store->parentFD < 0) { error = errno; goto fail; }
-    // Only Vedette's own state root is repaired, never a shared parent such as
-    // /var/tmp that a legacy store sits in.
-    if (ownStateRoot(copy) && (error = repairDirectoryFD(store->parentFD))) goto fail;
     struct stat parent;
     if (fstat(store->parentFD, &parent)) { error = errno; goto fail; }
     if (!S_ISDIR(parent.st_mode) || parent.st_uid != 0 ||
@@ -156,8 +117,6 @@ int VDTNiceStoreOpen(const char *path, int create, VDTNiceStore *store) {
     store->directoryFD = openat(store->parentFD, store->leaf,
         O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (store->directoryFD < 0) { error = errno; goto fail; }
-    if ((error = repairDirectoryFD(store->directoryFD))) goto fail;
-    if ((error = repairKnownFiles(store->directoryFD))) goto fail;
     error = currentDirectory(store);
     if (error) goto fail;
     return 0;
